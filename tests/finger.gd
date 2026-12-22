@@ -1,0 +1,97 @@
+extends RefCounted
+## 测试用的手指：发真正的触摸事件，不直接调用按钮的函数。按钮灰掉、被挡住、在屏幕外，都会点不动。
+var tree: SceneTree
+var ui
+
+
+func _init(scene_tree: SceneTree, main_ui) -> void:
+	tree = scene_tree
+	ui = main_ui
+	Input.emulate_touch_from_mouse = true  # 让滚动列表按触摸屏的方式工作
+
+
+func wait(frames := 3) -> void:
+	for i in frames:
+		await tree.process_frame
+
+
+func _touch(at: Vector2, down: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.position = tree.root.get_final_transform() * at
+	e.pressed = down
+	Input.parse_input_event(e)
+
+
+## 按住、轻微抖一下、松开，和真手指一样
+func tap(c: Control) -> void:
+	var p: Node = c.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			p.ensure_control_visible(c)
+		p = p.get_parent()
+	await wait(2)
+	var at := c.get_global_rect().get_center()
+	_touch(at, true)
+	await wait(2)
+	_drag(at + Vector2(2, 3), Vector2(2, 3))
+	await wait(1)
+	_touch(at + Vector2(2, 3), false)
+	await wait()
+
+
+func _drag(at: Vector2, by: Vector2) -> void:
+	var k := tree.root.get_final_transform()
+	var e := InputEventScreenDrag.new()
+	e.position = k * at
+	e.relative = k.basis_xform(by)
+	Input.parse_input_event(e)
+
+
+func swipe(from: Vector2, by: Vector2) -> void:
+	_touch(from, true)
+	await wait(1)
+	for i in 10:
+		_drag(from + by * (i + 1) / 10.0, by / 10.0)
+		await wait(1)
+	_touch(from + by, false)
+	await wait()
+
+
+## 现在能看到的所有按钮。有弹窗时只算弹窗里的。
+func buttons() -> Array:
+	var top: Node = ui.overlay if ui.overlay != null and is_instance_valid(ui.overlay) and not ui.overlay.is_queued_for_deletion() else ui
+	return top.find_children("*", "Button", true, false).filter(func(b): return b.is_visible_in_tree() and not b.is_queued_for_deletion())
+
+
+func find(text: String) -> Button:
+	for b in buttons():
+		if b.text.begins_with(text):
+			return b
+	return null
+
+
+## 带 − 和 + 的行：[标题, 说明, 数字, −, +]
+func rows() -> Array:
+	var out: Array = []
+	for b in buttons():
+		if b.text == "+":
+			var r: Node = b.get_parent()
+			out.append([r.get_child(0).get_child(0), r.get_child(0).get_child(1), r.get_child(2), r.get_child(1), b])
+	return out
+
+
+func row(title: String) -> Array:
+	for r in rows():
+		if r[0].text == title:
+			return r
+	return []
+
+
+## 屏幕上所有文字，用来判断点了以后有没有变化
+func look() -> String:
+	var out := PackedStringArray([ui.mode])
+	for kind in ["Label", "Button"]:
+		for x in ui.find_children("*", kind, true, false):
+			if x.is_visible_in_tree() and not x.is_queued_for_deletion():
+				out.append(x.text + ("灰" if x is Button and x.disabled else ""))
+	return "|".join(out)

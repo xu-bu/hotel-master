@@ -39,8 +39,18 @@ jobs:
           cat "$dest/version.txt"
       - name: Run tests
         run: |
-          timeout 60 godot --headless --path . --import
-          timeout 120 godot --headless --path . -s tests/run_tests.gd
+          timeout 300 godot --headless --path . --import
+          # 脚本读不进来时 godot 也返回 0，所以还要看到“失败 0 项”才算通过
+          passed() { tee /dev/stderr | grep "失败 0 项" > /dev/null; }
+          timeout 400 godot --headless --path . -s tests/run_tests.gd | passed &
+          rules=$!
+          pids=()
+          for i in 0 1 2; do
+            timeout 400 godot --headless --fixed-fps 60 --path . -s tests/ui_tests.gd -- $i | passed & pids+=($!)
+            timeout 400 godot --headless --path . -s tests/company_tests.gd -- $i | passed & pids+=($!)
+          done
+          wait $rules
+          for p in "${pids[@]}"; do wait "$p"; done
       - name: Set version
         id: v
         run: |
@@ -79,12 +89,20 @@ jobs:
           apk="$(ls out/*.apk)"
           "$tools/apksigner" verify --verbose "$apk"
           "$tools/aapt2" dump badging "$apk" | grep -E '^(package|application-label:|native-code|targetSdkVersion|sdkVersion)'
+          "$tools/aapt2" dump permissions "$apk" | grep -q android.permission.INTERNET  # 检查更新要联网
           ls -lh out
+      - name: Write update.json
+        # 旧版本启动时读它，发现版本号更大就不让进游戏
+        run: |
+          set -euo pipefail
+          printf '{"versionCode":%s,"versionName":"%s"}\n' "$GITHUB_RUN_NUMBER" "${{ steps.v.outputs.name }}" > out/update.json
+          cat out/update.json
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          gh release create "v${{ steps.v.outputs.name }}" out/*.apk
+          gh release create "v${{ steps.v.outputs.name }}" out/*.apk out/update.json
+          --latest
           --target "$GITHUB_SHA"
           --title "Hotel Master ${{ steps.v.outputs.name }}"
           --notes "安卓平板安装包（arm64）。下载后直接安装，第一次要允许安装未知来源的应用。"

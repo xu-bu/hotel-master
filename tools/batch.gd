@@ -23,6 +23,8 @@ const STRATS := {
 # 长期发展路线：godot ... -- 局数 周数 地段 grow
 const GROW := {
 	"一直租": {},
+	"先查再买破产资产": {"deal": "check"},
+	"不查就买破产资产": {"deal": "blind"},
 	"攒钱买楼": {"buy": true},
 	"借钱买楼": {"buy": true, "borrow": true},
 	"买楼再加盖": {"buy": true, "floors": true},
@@ -59,8 +61,12 @@ func _init() -> void:
 			var st: Dictionary = source[k].duplicate(true)
 			st.merge({"service": true, "adapt": true, "overbook": 5, "reno": 58})
 			strats[k] = st
+	var probe = Sim.new()
+	probe.new_game(1)
 	for lot in Sim.LOTS:
 		if only >= 0 and int(lot.id) != only:
+			continue
+		if probe.cash_after_signing(lot) < 0:  # 开局的钱签不下来
 			continue
 		print("\n== %s %d 间 租金 %d" % [lot.area, lot.rooms, lot.rent])
 		for k in strats:
@@ -120,21 +126,38 @@ static func _grow(sim, h: Dictionary, st: Dictionary) -> void:
 	var fixed: bool = not st.get("float", false)
 	var spare := 25000 if st.get("greedy", false) else 60000
 	if st.get("buy", false) and not h.owned:
-		var gap: int = sim.cash_to_buy(h) + spare - int(h.cash)
+		var gap: int = sim.cash_to_buy(h) + spare - int(sim.s.co.cash)
 		if gap > 0 and st.get("borrow", false) and sim.credit_line() >= gap:
 			sim.borrow(gap, fixed)
-		if int(h.cash) >= sim.cash_to_buy(h) + spare:
+		if int(sim.s.co.cash) >= sim.cash_to_buy(h) + spare:
 			sim.buy_building(fixed)
 	if st.get("floors", false) and h.owned:
 		var lift_next: bool = not h.lift and (int(h.floors) >= 3 or (not h.build.is_empty() and h.build.stage == "wait_lift"))
 		var need: int = (sim.LIFT_COST if lift_next else sim.floor_cost(h)) + spare
-		if int(h.cash) < need and st.get("borrow", false) and sim.credit_line() >= need - int(h.cash):
-			sim.borrow(need - int(h.cash), fixed)
-		if int(h.cash) >= need:
+		if int(sim.s.co.cash) < need and st.get("borrow", false) and sim.credit_line() >= need - int(sim.s.co.cash):
+			sim.borrow(need - int(sim.s.co.cash), fixed)
+		if int(sim.s.co.cash) >= need:
 			if lift_next:
 				sim.start_lift()
 			else:
 				sim.start_floor()
+
+
+## 破产资产默认不买。"deal" 为 "check"：先查，有赚头才买；"blind"：不查直接买
+static func _pick(sim, st: Dictionary) -> int:
+	var e: Dictionary = sim.s.event
+	if e.kind != "deal":
+		return Sim.default_choice(e) if e.kind in ["corp", "manage", "lease", "sale"] else 0
+	var no: int = e.options.size() - 1
+	var rich: bool = int(sim.s.co.cash) - int(e.price) >= 40000
+	match st.get("deal", ""):
+		"check":
+			if e.has("fee"):
+				return 0 if rich else no
+			return 0 if rich and sim.asset_value(e) > e.price * 1.05 else no
+		"blind":
+			return 1 if rich else no
+	return no
 
 
 static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
@@ -145,7 +168,7 @@ static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
 	# 对照实验：只改一个条件
 	for k in st.get("set", {}):
 		h[k] = st.set[k]
-	h.cash += int(st.get("cash", 0))
+	sim.s.co.cash += int(st.get("cash", 0))
 	var mult: float = st.get("price", 1.0)
 	var extra := 0
 	for w in weeks:
@@ -167,13 +190,15 @@ static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
 			var want: int = sim.min_cleaners(h) + int(st.get("cleaners", 0)) + extra
 			staff_up(sim, want)
 		_grow(sim, h, st)
-		if st.has("reno") and h.cond < st.reno and h.reno == 0 and h.cash > sim.renovation_cost(h) + 25000:
+		for a in sim.s.assets:
+			sim.sell_asset(a.id)
+		if st.has("reno") and h.cond < st.reno and h.reno == 0 and sim.s.co.cash > sim.renovation_cost(h) + 25000:
 			sim.renovate()
-		if st.get("service", false) and h.wear > 55 and not sim.has_job("service") and h.cash > 12000:
+		if st.get("service", false) and h.wear > 55 and not sim.has_job("service") and sim.s.co.cash > 12000:
 			sim.service()
 		var res: String = sim.advance()
 		while res == "event":
-			res = sim.resolve(0)
+			res = sim.resolve(_pick(sim, st))
 		if res == "over":
 			break
 	return sim

@@ -1,0 +1,545 @@
+extends SceneTree
+## 界面测试，用真触摸：godot --headless --fixed-fps 60 --path . -s tests/ui_tests.gd -- [屏幕编号 0-2，不填就全跑]
+const Sim = preload("res://sim/sim.gd")
+const Finger = preload("res://tests/finger.gd")
+const PhotoView = preload("res://ui/photo_view.gd")
+const SCREENS := [Vector2i(1280, 800), Vector2i(2048, 1536), Vector2i(2400, 1080)]  # 16:10、4:3、长屏
+var ui
+var f
+var failed := 0
+var taps := 0
+var states := {}
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String, quiet := false) -> void:
+	if not ok or not quiet:
+		print(("通过  " if ok else "失败  ") + what)
+	if not ok:
+		failed += 1
+
+
+func _run() -> void:
+	ui = load("res://ui/main.tscn").instantiate()
+	ui.save_path = "user://ui_test_%d.dat" % OS.get_process_id()
+	ui.settings_path = "user://ui_test_%d.cfg" % OS.get_process_id()
+	root.add_child(ui)
+	ui.sfx.enabled = false
+	f = Finger.new(self, ui)
+	_make_states()
+	var args := OS.get_cmdline_user_args()
+	for i in SCREENS.size():
+		if args.is_empty() or int(args[0]) == i:
+			root.size = SCREENS[i]
+			await f.wait()
+			print("== 屏幕 %s" % SCREENS[i])
+			await _test_update_gate()
+			await _test_new_game()
+			await _test_staff()
+			await _test_steppers()
+			await _test_every_button()
+			await _test_swipe()
+			await _test_company()
+			await _test_rooms()
+			await _test_photos()
+			await _test_styles()
+			await _test_two_kinds()
+	await _test_mood_and_stars()
+	await _test_promotion()
+	ui.delete_save()
+	DirAccess.remove_absolute(ui.settings_path)
+	print("点了 %d 次，失败 %d 项" % [taps, failed])
+	quit(1 if failed else 0)
+
+
+func tap(c: Control) -> void:
+	taps += 1
+	await f.tap(c)
+
+
+func tap_text(text: String) -> void:
+	var b: Button = f.find(text)
+	check(b != null and not b.disabled, "按钮“%s”可以点" % text, true)
+	if b != null:
+		await tap(b)
+
+
+# ---------- 几种局面 ----------
+
+func _make_states() -> void:
+	var sim = Sim.new()
+	sim.new_game(42)
+	sim.choose_lot(0)
+	sim.begin_day()
+	states["刚签约，没有员工"] = sim.s.duplicate(true)
+	sim = Sim.new()
+	sim.new_game(42)
+	sim.choose_lot(4, {"desk": 1, "cleaners": 2, "tech": 1})
+	sim.open_hotel()
+	for i in 14:
+		var r: String = sim.advance()
+		while r == "event":
+			r = sim.resolve(0)
+	sim.begin_day()
+	sim.s.clock = 0.5
+	states["营业 14 周"] = sim.s.duplicate(true)
+	sim.s.co.cash = 3000000
+	sim.s.event = {"kind": "boiler", "title": "热水设备坏了", "text": "测试", "options": ["修", "凑合修", "不修"], "day": int(sim.s.day) - 1, "t": 0.4}
+	for rec in sim.s.history:
+		rec.op = 30000.0
+	states["有钱，正好出事"] = sim.s.duplicate(true)
+	sim.s.event = {}
+	sim.player().owned = true
+	sim.s.assets = [{"id": 1, "asset": 1, "cost": 150000, "worth": 200000.0, "bad": false}, {"id": 2, "asset": 2, "cost": 600000, "worth": 450000.0, "bad": true}]
+	sim.sell_asset(2)
+	sim.s.event = {"kind": "deal", "day": int(sim.s.day) - 1, "t": 0.4, "asset": 0, "price": 40000, "fee": 1500, "worth": 60000.0, "bad": false, "title": "一家旅行社破产，低价卖资产", "text": "测试", "options": ["先查", "直接买", "不买"], "need": [1500, 40000, 0]}
+	states["楼是自己的"] = sim.s.duplicate(true)
+	# 三家店：一家自己管，一家有店长，一家替业主管
+	sim.player().owned = false
+	sim.s.event = {}
+	sim.s.co.cash = 900000
+	var who: Dictionary = sim.candidates()[0]
+	sim.expand(6, {"desk": 1, "cleaners": 3, "mgr": who})
+	sim.player().corp = [{"name": "一家设计院", "rooms": 3, "price": 300, "until": int(sim.s.day) + 60}]
+	sim.player().gear = {"bed": {"rooms": [0, 1, 2], "day": int(sim.s.day)}}
+	var spare: Array = Sim.LOTS.filter(func(l): return sim.lot_user(l.id).is_empty())
+	sim._answer_managed({"lot": spare[0].id, "base": 0.04, "bonus": 0.1, "who": "两兄弟", "day": int(sim.s.day)}, 0)
+	for i in 3:
+		var r: String = sim.advance()
+		while r == "event":
+			r = sim.resolve(Sim.default_choice(sim.s.event))
+	sim.begin_day()
+	sim.s.clock = 0.5
+	sim.s.event = {}
+	sim.s.queue = []
+	states["三家店，看有店长的"] = sim.s.duplicate(true)
+	sim.s.sel = int(sim.mine()[2].id)
+	states["三家店，看代管的"] = sim.s.duplicate(true)
+	sim.s.sel = int(sim.mine()[0].id)
+	for back in range(1, 30):  # 有一成机会是“想收回楼”，这里要普通的续租
+		sim.s.event = sim._lease_offer(sim.mine()[1], int(sim.s.day) - back)
+		if sim.s.event.kind == "lease":
+			break
+	sim.s.event.day = int(sim.s.day) - 1
+	sim.s.event.t = 0.4
+	states["三家店，房东来谈"] = sim.s.duplicate(true)
+
+
+## 打开某个局面的某个界面
+func open(state: String, screen: String) -> void:
+	ui.close_overlay()
+	if state != "":
+		ui.sim = Sim.new()
+		ui.sim.s = states[state].duplicate(true)
+	ui.day_seconds = 1000000.0  # 时间几乎不走，变化只可能来自点击
+	ui.crew = {}
+	ui.expanding = false
+	match screen:
+		"标题":
+			ui.save_game()
+			ui.show_title()
+		"选楼":
+			ui.sim = Sim.new()
+			ui.sim.new_game(42)
+			ui.picked = 0
+			ui.show_city()
+		"选员工":
+			ui.sim = Sim.new()
+			ui.sim.new_game(42)
+			ui.picked = 0
+			ui.crew = {"desk": 1, "cleaners": 1, "tech": 0}
+			ui.show_city()
+		"选分店": ui._start_expand()
+		"选分店员工":
+			ui._start_expand()
+			ui.crew = {"desk": 1, "cleaners": 1, "tech": 0}
+			ui.show_city()
+		"酒店": ui.show_hotel()
+		"结束":
+			ui.sim.retire()
+			ui.show_over()
+		_: ui.show_manage(ui.TABS.find(screen))
+	await f.wait(2)
+
+
+# ---------- 测试 ----------
+
+## 从标题开始，只用手指走到开业
+func _test_new_game() -> void:
+	ui.delete_save()
+	ui.show_title()
+	await f.wait()
+	await tap_text("新开一局")
+	await tap_text("河坊街")
+	await tap_text("下一步")
+	var r: Array = f.row("客房员工")
+	check(not r.is_empty() and r[2].text == "1 人", "开局默认带最少员工")
+	await tap(r[4])
+	check(f.row("客房员工")[2].text == "2 人", "开局可以多带一名客房员工")
+	await tap_text("签下租约")
+	var h: Dictionary = ui.sim.player()
+	check(h.policy.cleaners == 2 and h.policy.desk == 1, "签约后员工已经在岗")
+	check(int(ui.sim.s.co.cash) == 98000 - 3 * Sim.HIRE_COST, "签约扣了 3 个人的招聘费，剩 ¥%s" % Sim.money(ui.sim.s.co.cash))
+	await tap_text("开业")
+	check(h.open, "第一天就能开业")
+
+	await open("", "选员工")
+	await tap(f.row("前台")[3])
+	check("低于最少配置" in f.look(), "人数选少了会提醒")
+	await tap_text("签下租约")
+	var b: Button = f.find("开业")
+	await tap(b)
+	check(b.disabled and not ui.sim.player().open, "人手不够，开业按钮点不动")
+
+
+## 不是最新版就进不了游戏。用本机的小服务器冒充 GitHub，走真正的网络请求
+func _test_update_gate() -> void:
+	ui.sim = Sim.new()
+	ui.sim.s = states["营业 14 周"].duplicate(true)
+	ui.save_game()
+	DirAccess.remove_absolute(ui.settings_path)
+	ui.updater.current = 3
+	for case in [
+		["同版本能进", '{"versionCode":3,"versionName":"0.1.3"}', "latest"],
+		["网页坏了也能进", "<html>502</html>", "offline"],
+		["版本号对不上的文件不算数", '{"versionCode":9,"versionName":"0.1.4"}', "offline"],
+		["旧版本进不去", '{"versionCode":4,"versionName":"0.1.4"}', "old"],
+		["查到过新版以后，断网也进不去", "", "old"],
+	]:
+		await _serve(case[1])
+		var can: bool = f.find("继续") != null and f.find("新开一局") != null
+		check(ui.updater.state == case[2] and can == (case[2] != "old"), "更新检查：%s" % case[0])
+	check(f.find("下载新版本") != null and "0.1.4" in f.look() and ui.mode == "", "旧版本只看得到下载和重新检查")
+	check(ui.UpdateCheck.apk_url(ui.updater.latest) == "https://github.com/xu-bu/hotel-master/releases/download/v0.1.4/hotel-master-0.1.4.apk", "下载地址正确")
+	ui.updater.current = 4
+	await _serve("")
+	check(f.find("继续") != null, "更新完就能继续玩")
+	ui.updater.state = "idle"
+	ui.updater.latest = {}
+
+
+## text 为空表示断网：连一个没人听的端口
+func _serve(text: String) -> void:
+	var server := TCPServer.new()
+	server.listen(0, "127.0.0.1")
+	ui.updater.feed = "http://127.0.0.1:%d/update.json" % server.get_local_port()
+	if text == "":
+		server.stop()
+	ui.check_update()
+	check(f.find("继续") == null and f.find("新开一局") == null, "检查更新时不能抢先进游戏", true)
+	var peer: StreamPeerTCP = null
+	var until := Time.get_ticks_msec() + 10000
+	while ui.updater.state == "checking" and Time.get_ticks_msec() < until:
+		if peer == null and server.is_connection_available():
+			peer = server.take_connection()
+		if peer != null:
+			peer.poll()
+			if peer.get_available_bytes() > 0:
+				peer.get_data(peer.get_available_bytes())
+				peer.put_data(("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % [text.to_utf8_buffer().size(), text]).to_utf8_buffer())
+		await process_frame
+	server.stop()
+	await f.wait()
+
+
+func _test_staff() -> void:
+	await open("刚签约，没有员工", "经营")
+	var cash: float = ui.sim.live_cash()
+	await tap(f.row("前台")[4])
+	check(f.row("前台")[2].text == "0→1 人", "点 +，人数马上变成“%s”" % f.row("前台")[2].text)
+	check(absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "扣一次招聘费")
+	await tap(f.row("前台")[3])
+	check(f.row("前台")[2].text == "0 人" and absf(ui.sim.live_cash() - cash) < 1.0, "还没到岗，点 − 取消并退钱")
+	for i in int(Sim.STAFF_MAX.desk):
+		await tap(f.row("前台")[4])
+	check(f.row("前台")[4].disabled and "上限" in f.row("前台")[1].text, "招满后 + 变灰，并写明原因：%s" % f.row("前台")[1].text)
+	ui.sim.s.co.cash = 500
+	ui.show_manage(0)
+	await f.wait()
+	check(f.row("客房员工")[4].disabled and "现金不够" in f.row("客房员工")[1].text, "没钱时 + 变灰，并写明原因")
+
+
+## 每一行 − 和 +：能点的，点了中间的数字必须变
+func _test_steppers() -> void:
+	var n := 0
+	for place in [["", "选员工"], ["刚签约，没有员工", "经营"], ["营业 14 周", "经营"], ["营业 14 周", "设施"], ["有钱，正好出事", "银行"], ["三家店，看有店长的", "经营"], ["三家店，看有店长的", "选分店员工"]]:
+		await open(place[0], place[1])
+		var titles: Array = f.rows().map(func(r): return r[0].text)
+		for title in titles:
+			for side in [3, 4]:
+				await open(place[0], place[1])
+				var r: Array = f.row(title)
+				if r[side].disabled:
+					continue
+				var before: String = r[2].text
+				await tap(r[side])
+				if ui.overlay != null:
+					await tap(f.buttons()[-1])
+				n += 1
+				check(f.row(title)[2].text != before, "%s／%s 的 %s：点了以后数字还是 %s" % [place[1], title, r[side].text if is_instance_valid(r[side]) else ("−" if side == 3 else "+"), before], true)
+	check(n >= 25, "试了 %d 个 − 和 + 按钮" % n)
+
+
+## 每个界面上每个能点的按钮都点一次，画面必须有变化
+func _test_every_button() -> void:
+	var places := [["营业 14 周", "标题"], ["", "选楼"], ["", "选员工"], ["营业 14 周", "结束"], ["三家店，看有店长的", "选分店"], ["三家店，看有店长的", "选分店员工"]]
+	for state in states:
+		places.append([state, "酒店"])
+		for t in ui.TABS:
+			places.append([state, t])
+	var n := 0
+	for place in places:
+		await open(place[0], place[1])
+		var count: int = f.buttons().size()
+		check(count > 0, "%s／%s 没有按钮" % place, true)
+		for i in count:
+			await open(place[0], place[1])
+			var b: Button = f.buttons()[i]
+			var text := b.text
+			check(b.size.x >= 48 and b.size.y >= 48, "%s／%s 的“%s”太小，手指不好点" % [place[0], place[1], text], true)
+			if b.disabled or b.get_meta("current", false) and not place[1].ends_with("员工"):
+				continue  # 灰的，或者点的就是当前已经选中的
+			var before: String = f.look()
+			await tap(b)
+			n += 1
+			check(f.look() != before, "%s／%s 的“%s”点了没反应" % [place[0], place[1], text], true)
+			if ui.overlay != null:
+				await tap_text("关闭" if text == "看照片" else "取消")
+				check(ui.overlay == null and f.look() == before, "%s 的弹窗可以取消" % text, true)
+	check(n >= 100, "%d 个界面，点了 %d 个按钮，每个都有反应" % [places.size(), n])
+
+
+## 手指按在评价上也能滑动
+func _test_swipe() -> void:
+	await open("营业 14 周", "口碑")
+	var at: Vector2 = ui.left_scroll.get_global_rect().get_center()
+	await f.swipe(at, Vector2(0, -200))
+	check(ui.left_scroll.scroll_vertical > 50, "评价列表能用手指滑动（滑了 %d）" % ui.left_scroll.scroll_vertical)
+
+
+## 只用手指：开第二家店、切换、选店长
+func _test_company() -> void:
+	await open("有钱，正好出事", "经营")
+	ui.sim.s.event = {}
+	ui.show_manage(ui.TABS.find("公司"))
+	await f.wait()
+	await tap_text("再租一栋楼")
+	check("你有 1 家" in f.find("火车东站").text and "已经接了" in f.look() and f.find("下一步：起名") != null, "自己的区域写明有几家，还能再租空楼")
+	await tap_text("滨江")
+	await tap_text("下一步")
+	await tap(f.buttons().filter(func(b): return "店长" in b.text)[1])
+	await tap_text("签下租约")
+	var h: Dictionary = ui.sim.player()
+	check(ui.sim.mine().size() == 2 and Sim.LOTS[h.lot].area == "滨江" and not h.mgr.is_empty(), "用手指开了第二家店，带着店长")
+	check(f.find("开业") != null and not f.find("开业").disabled, "有店长的第二家店可以开业")
+	await tap_text("开业")
+	check(h.open, "第二家店开业")
+	await create_timer(0.3).timeout  # 等标签上的感叹号消失
+	await tap_text("火车东站")
+	check(Sim.LOTS[ui.sim.player().lot].area == "火车东站" and "火车东站" in ui.live.date.title.text, "点标签切换到另一家店")
+	await open("三家店，看代管的", "酒店")
+	check("业主的钱" in f.look(), "代管的店显示业主的钱")
+	await open("三家店，房东来谈", "酒店")
+	check(f.find("签三年") != null and "否则按“续一年”处理" in f.look(), "房东卡片写明不处理会怎样")
+
+
+## 选房间加装：点几间、装上、钱扣对
+func _test_rooms() -> void:
+	await open("有钱，正好出事", "设施")
+	ui.sim.s.event = {}
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap(f.buttons().filter(func(b): return b.text == "选房间")[0])
+	check(f.find("先选房间").disabled, "没选房间时不能装")
+	for room in ["101", "102", "203"]:
+		await tap_text(room)
+	await tap_text("102")
+	var cash: float = ui.sim.live_cash()
+	await tap_text("装 2 间")
+	check(ui.sim.has_job("gear") and ui.sim.player().jobs[-1].rooms.size() == 2, "给选中的 2 间房装空调")
+	check(absf(cash - ui.sim.live_cash() - Sim.gear_cost("ac", 2)) < 1.0, "加装的钱扣对了")
+	await open("有钱，正好出事", "设施")
+	ui.sim.s.event = {}
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap(f.buttons().filter(func(b): return b.text == "选房间")[1])
+	await tap_text("全选")
+	await tap_text("装 18 间")
+	check(ui.sim.player().jobs[-1].rooms.size() == 18, "一次给整个酒店装床垫")
+
+
+## 照片：选楼时、自己的店里都能点开和关上；没有照片的楼照常；翻修后换照片
+func _test_photos() -> void:
+	var Photos = ui.Photos
+	for lot in Sim.LOTS:
+		check(Photos.missing_char(lot.name) == "", "招牌字体能写“%s”" % lot.name, true)
+	check(Photos.missing_char("云栖 小筑 A1") == "" and Photos.missing_char("好😀店") == "😀", "起名时能查出招牌写不出的字")
+	check(Photos.sign_lines("梧桐里 7 号", Vector2(600, 450)) == ["梧桐里", "7号"] and Photos.sign_lines("云栖小筑", Vector2(1400, 450)) == ["云栖小筑"], "方招牌写两行，宽招牌写一行")
+	for look in Photos.LOOKS:
+		var shot: Dictionary = Photos.LOOKS[look]
+		var m: Basis = Photos.to_board(shot.corners)
+		var want := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]
+		for i in 4:
+			var p: Vector3 = m * Vector3(shot.corners[i].x, shot.corners[i].y, 1.0)
+			check(Vector2(p.x, p.y).distance_to(want[i] * p.z) < 0.001 * absf(p.z), "%s：招牌第 %d 个角没对齐" % [look, i], true)
+		check(look == "" or Sim.STYLES.has(look.trim_suffix("_old")), "照片“%s”有对应的风格" % look, true)
+	await open("", "选楼")
+	await tap_text("看照片")
+	var pics: Array = ui.overlay.find_children("*", "Control", true, false).filter(func(x): return x is PhotoView)
+	check(pics.size() == 2 and pics.all(func(x): return x.shown != null and x.size.x > 500), "点缩略图，看到外观和房间两张大图")
+	await tap_text("关闭")
+	check(ui.overlay == null and f.find("下一步") != null, "大图能关上")
+	var thumb: Control = ui.find_children("*", "Control", true, false).filter(func(x): return x is PhotoView)[0]
+	check(thumb.region(Vector2(1024, 768)).encloses(Photos.sign_area("")), "缩略图里招牌是完整的")
+	await tap_text("滨江")
+	check(f.find("大楼房东") != null and f.find("大楼房东").disabled, "开局租不了大楼，按钮上写明原因")
+	await tap_text("武林广场")
+	check(f.find("现金还差") != null and f.find("现金还差").disabled and "转让费" in f.look(), "开局付不起转让费的店，按钮上写明还差多少")
+
+	await open("刚签约，没有员工", "设施")
+	await tap_text("看照片")
+	check("外观" in f.look() and "河坊街 · 梧桐里 7 号" in f.look(), "自己的店能看外观和房间")
+	await tap_text("关闭")
+	var h: Dictionary = ui.sim.player()
+	check(Photos.look_of(h) == "", "破旧的店用破旧的照片")
+	h.style = "nordic"
+	check(Photos.look_of(h) == "nordic_old", "接手以后没翻新，用老化的照片")
+	h.cond = Sim.RENO_COND
+	h.renewed = true
+	check(Photos.look_of(h) == "nordic", "翻新以后换成新的照片")
+	h.cond = Photos.AGED - 1.0
+	check(Photos.look_of(h) == "nordic_old", "用旧以后又换成老化的照片")
+
+
+## 接手和空楼：签约前请人查，空楼起名、选风格
+func _test_two_kinds() -> void:
+	await open("", "选楼")
+	check("整店转让" in f.look() and "不要转让费" in f.look() and "旧评价" in f.look(), "接手的店写明来由、转让费和旧评价")
+	var cash: int = ui.sim.cash_after_signing(Sim.LOTS[0])
+	await tap_text("热水设备不知道好坏")
+	check("热水设备老化" in f.look() and ui.sim.cash_after_signing(Sim.LOTS[0]) == cash - Sim.INSPECT_COST, "请人查完，看到老化程度，扣了检查费")
+	await tap_text("西湖边")
+	check("空楼" in f.look() and f.find("现金还差").disabled, "开局的钱不够装修空楼，写明还差多少")
+
+	await open("有钱，正好出事", "选分店")
+	ui.sim.s.event = {}
+	ui.sim.s.co.cash = 9000000
+	ui.show_city()
+	await f.wait()
+	await tap_text("西湖边" if ui.sim.lot_user(3).is_empty() else "拱宸桥")
+	await tap_text("下一步：起名")
+	check(f.find("先起个名字").disabled, "没起名不能签约")
+	var box: LineEdit = ui.find_children("*", "LineEdit", true, false)[0]
+	await f.tap(box)
+	for c in "云栖小筑":
+		var key := InputEventKey.new()
+		key.unicode = c.unicode_at(0)
+		key.pressed = true
+		Input.parse_input_event(key)
+		await f.wait(1)
+	check(box.text == "云栖小筑" and f.find("签约，开始装修") != null, "打字起名后可以签约")
+	await tap_text("高档")
+	await tap_text("设计师")
+	var before: float = ui.sim.live_cash({})
+	var cost: int = ui.sim.signing_cost(Sim.LOTS[ui.picked]) + ui.sim.fit_out_cost(Sim.LOTS[ui.picked], "designer")
+	await tap_text("签约，开始装修")
+	var h: Dictionary = ui.sim.player()
+	check(h.sign == "云栖小筑" and h.reno_kind == "designer" and h.bare and absf(before - ui.sim.live_cash({}) - cost) < 2.0, "用手指给空楼起名、选设计师风格，签约开工")
+	check(f.find("开业").disabled, "装修期间不能开业")
+	h.reno = 1
+	ui.sim._reno_day(h)
+	var looks: Array = [ui.Photos.look_of(h)]
+	await tap_text("设施")
+	check("看照片" in f.look(), "装修完能看新照片")
+	h.cond = ui.Photos.AGED - 1.0
+	looks.append(ui.Photos.look_of(h))
+	h.reno_kind = ""
+	h.reno = 1
+	ui.sim._reno_day(h)
+	looks.append(ui.Photos.look_of(h))
+	check(looks == ["designer", "designer_old", "designer"], "旧了换成老化照片，翻修后换回来：%s" % " → ".join(looks))
+
+
+## 装修：六档，廉价一种，其他几种风格，点一种就开工
+func _test_styles() -> void:
+	await open("有钱，正好出事", "设施")
+	check(f.find("选档次和风格") != null, "接手的店也能换风格")
+	ui.sim.s.event = {}
+	ui.sim.s.co.cash = 9000000
+	ui.sim.s.hotels = ui.sim.s.hotels.filter(func(x): return x.player)
+	ui.sim.player().lot = 8  # 换成自己装修的楼
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap_text("选档次和风格")
+	var h: Dictionary = ui.sim.player()
+	check(f.find("廉价") == null, "普通地段不列廉价档")
+	for i in range(2, Sim.TIERS.size()):
+		await tap_text(Sim.TIERS[i].name)
+		for k in Sim.STYLES:
+			if int(Sim.STYLES[k].tier) == i:
+				check(Sim.STYLES[k].name in f.look() and Sim.money(Sim.lobby_cost(h, k)) in f.look(), "%s列出了%s，写明大堂的钱" % [Sim.TIERS[i].name, Sim.STYLES[k].name], true)
+	check("只有景区" in f.look() and f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "garden"))).disabled, "这栋楼不能改度假村，写明原因")
+	await tap_text("高档")
+	await tap(f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "chinese"))))
+	check("新中式" in f.look() and "大堂" in f.look(), "确认框写明选的风格和大堂的钱")
+	await tap_text("开始装修")
+	check(h.reno_kind == "chinese" and int(h.reno) > 0, "用手指选新中式开工")
+
+
+## 推广：点一下花钱涨人气
+func _test_promotion() -> void:
+	await open("有钱，正好出事", "渠道")
+	ui.sim.s.event = {}
+	var h: Dictionary = ui.sim.player()
+	h.style = "clean"
+	h.grade = 2
+	ui.show_manage(ui.tab)
+	await f.wait()
+	check("人气 70 以上" in f.look() and "先发笔记" in f.look(), "写明怎么变网红店，没笔记不能买流量")
+	var cash: float = ui.sim.live_cash()
+	await tap(f.find(ui._yuan(Sim.ADS.notes.cost)))
+	check(absf(cash - ui.sim.live_cash() - Sim.ADS.notes.cost) < 1.0 and ui.sim.has_job("ad_notes", h), "用手指请人发笔记，扣一次钱")
+	check(f.find("正在做").disabled, "做的时候按钮是灰的")
+	h.fame = 80.0
+	h.viral = true
+	ui.show_manage(ui.tab)
+	await f.wait()
+	check("网红店" in f.look() and "房价上限高 30%" in f.look() and "过气" in f.look(), "红了以后写明好处、代价和什么时候过气")
+
+
+## 工资、福利和评星
+func _test_mood_and_stars() -> void:
+	await open("有钱，正好出事", "经营")
+	ui.sim.s.event = {}
+	ui.show_manage(ui.tab)
+	await f.wait()
+	var h: Dictionary = ui.sim.player()
+	var pay: float = Sim.wages_week(h)
+	await tap_text("高 10%")
+	check(int(h.policy.pay) == 2 and Sim.wages_week(h) > pay, "用手指给员工加工资")
+	await tap_text("员工餐")
+	check("meal" in h.perks and "✓ 员工餐" in f.look(), "用手指加员工餐，按钮打勾")
+	await tap_text("✓ 员工餐")
+	check(h.perks.is_empty(), "再点一下取消")
+	await tap_text("口碑")
+	await tap_text("三星")
+	check("还没有星级" in f.look() and "至少 30 间房" in f.look(), "口碑页列出三星的要求")
+	await tap_text("五星")
+	check("至少 50 间房" in f.look() and "85%" in f.look(), "切到五星的要求")
+	h.rooms = 50
+	h.floors = 2
+	h.grade = 5
+	h.style = "grand"
+	h.cond = 100.0
+	h.mood = 100.0
+	h.reviews = [[int(ui.sim.s.day), 490.0, 100]]
+	h.opened = int(ui.sim.s.day) - 400
+	ui.sim.s.co.cash = 900000
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap_text("申请 5 星")
+	await tap_text("申请")
+	check(ui.sim.has_job("star", h), "用手指申请五星")

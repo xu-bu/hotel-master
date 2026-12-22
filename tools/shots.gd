@@ -1,6 +1,9 @@
 extends SceneTree
-## 开窗口走一遍流程并截图：godot --path . --fixed-fps 30 --disable-vsync -s tools/shots.gd -- 输出目录
+## 在后台走一遍流程并截图，不开窗口：godot --headless --path . -s tools/background.gd -- tools/shots.gd 输出目录
+const Finger = preload("res://tests/finger.gd")
+const Background = preload("res://tools/background.gd")
 var ui
+var finger
 var dir := ""
 var bad := 0
 
@@ -23,27 +26,20 @@ func shot(title: String) -> void:
 	root.get_texture().get_image().save_png("%s/%s.png" % [dir, title])
 
 
-## 真的去点按钮，按文字找
+## 用真触摸点按钮，按文字找
 func press(text: String) -> void:
-	for b in ui.find_children("*", "Button", true, false):
-		if b.text.begins_with(text) and not b.is_queued_for_deletion() and b.is_visible_in_tree():
-			expect(not b.disabled, "按钮不可点 " + text)
-			if not b.disabled:
-				b.pressed.emit()
-				await process_frame
-			return
-	expect(false, "找不到按钮 " + text)
+	var b: Button = finger.find(text)
+	expect(b != null and not b.disabled, "按钮找不到或不可点 " + text)
+	if b != null:
+		await finger.tap(b)
 
 
 ## 点某一行的 + 号
 func plus(row_title: String) -> void:
-	for l in ui.find_children("*", "Label", true, false):
-		if l.text == row_title and l.is_visible_in_tree():
-			var row: Node = l.get_parent().get_parent()
-			row.get_child(row.get_child_count() - 1).pressed.emit()
-			await process_frame
-			return
-	expect(false, "找不到这一行 " + row_title)
+	var r: Array = finger.row(row_title)
+	expect(not r.is_empty() and not r[4].disabled, "+ 找不到或不可点 " + row_title)
+	if not r.is_empty():
+		await finger.tap(r[4])
 
 
 ## 让时间走到指定的天数和时刻，事件一律选第一项
@@ -59,16 +55,35 @@ func play_until(day: int, clock: float, answer := true) -> void:
 
 
 func _run() -> void:
+	await Background.resize(self, Vector2i(1280, 800))
 	ui = load("res://ui/main.tscn").instantiate()
 	ui.save_path = "user://shots_save.dat"
 	ui.settings_path = "user://shots_settings.cfg"
 	ui.delete_save()
 	root.add_child(ui)
 	ui.sfx.enabled = false
+	finger = Finger.new(self, ui)
 	await shot("01_title")
+	ui.updater.state = "old"
+	ui.updater.latest = {"code": 9, "name": "0.1.9"}
+	ui.show_title()
+	await shot("01b_update")
+	ui.updater.state = "idle"
+	ui.show_title()
 	await press("新开一局")
 	ui.sim.new_game(42)
 	await shot("02_city")
+	await press("西湖边")
+	await shot("02d_empty")
+	await press("武林广场")
+	await shot("02e_takeover")
+	await press("河坊街")
+	await press("下一步")
+	await plus("客房员工")
+	await shot("02b_crew")
+	# 故意一个人都不带，检查开业按钮
+	for title in ["前台", "客房员工", "客房员工"]:
+		await finger.tap(finger.row(title)[3])
 	await press("签下租约")
 	expect(ui.open_button != null and ui.open_button.disabled, "没人手时开业按钮应该是灰的")
 	await press("经营")
@@ -78,6 +93,7 @@ func _run() -> void:
 	expect(ui.sim.s.clock == frozen, "管理界面里时间应该停住")
 	await plus("前台")
 	await plus("客房员工")
+	await shot("02c_hiring")
 	await press("回到酒店")
 	for i in 20:
 		await process_frame
@@ -98,6 +114,7 @@ func _run() -> void:
 	await play_until(100, 0.5)
 	await shot("07_week15")
 	# 退出再继续，进度不变
+	ui.day_seconds = 1000000.0  # 真触摸要花几帧，先让时间停住
 	var cash: float = ui.sim.live_cash()
 	await press("菜单")
 	await press("继续")
@@ -113,11 +130,25 @@ func _run() -> void:
 			await shot("20_event_paused")
 			await press("今天急修")
 		await shot("1%d_tab" % i)
+	# 破产公司的资产：查清楚、买下、挂牌卖
+	ui.sim.s.event = {}
+	ui.sim.s.queue = []
+	ui.sim.s.co.cash += 2000000
+	ui.sim._push_event({"kind": "deal", "day": int(ui.sim.s.day) - 1, "t": 0.0, "asset": 2, "price": 640000, "fee": 8500, "worth": 880000.0, "bad": false, "title": "一家连锁餐饮公司破产，低价卖资产", "text": "临街小铺面，评估价 ¥850,000，现在只要 ¥640,000。东西便宜，但可能藏着问题。", "options": ["先花 ¥8,500 请人查清楚", "不查，直接买（¥640,000）", "不买"], "need": [8500, 640000, 0]})
+	await press("回到酒店")
+	await shot("21_deal")
+	await press("先花")
+	await shot("22_deal_checked")
+	await press("买下")
+	await press("银行")
+	expect(ui.sim.s.assets.size() == 1, "应该买到了铺面")
+	await press("挂牌卖")
+	await shot("23_assets")
 	# 买楼、翻修、加盖
-	ui.sim.player().cash += 2000000
+	ui.sim.s.co.cash += 2000000
 	for i in 13:
 		ui.sim.s.history[-1 - i].op = 30000.0
-	ui.show_manage(4)
+	ui.show_manage(ui.TABS.find("银行"))
 	await press("买，固定")
 	await press("买下")
 	expect(ui.sim.player().owned, "应该买下了楼")
@@ -127,7 +158,110 @@ func _run() -> void:
 	expect(not ui.sim.player().build.is_empty(), "应该在等审批")
 	ui.sim._stage(ui.sim.player(), "work", 30, false)
 	await shot("15_owned")
+	await press("设施")
+	await shot("24_own_photo")
+	await press("看照片")
+	await shot("25_own_large")
+	await press("关闭")
+	ui.sim.player().build = {}
+	ui.show_manage(ui.tab)
+	# 签一栋空楼：起名、选风格、装修，完工后再看装修选项
+	ui.sim.s.co.cash += 20000000
+	ui.sim.s.hotels = ui.sim.s.hotels.filter(func(h): return h.player)
+	await press("公司")
+	await press("再租一栋楼")
+	await press("西湖边")
+	await press("半山")
+	await shot("29a_need")
+	await press("下一步：起名")
+	await shot("29a2_cheap")
+	await press("返回")
+	await press("河坊街")
+	await shot("29a3_again")
+	await press("西湖边")
+	await shot("29_empty")
+	await press("下一步：起名")
+	await shot("29b_noname")
+	var box: LineEdit = ui.find_children("*", "LineEdit", true, false)[0]
+	box.text = "云栖小筑"
+	box.text_changed.emit(box.text)
+	await press("高档")
+	await press("设计师")
+	await shot("29c_build")
+	await press("签约，开始装修")
+	await shot("29d_fitting")
+	ui.sim.player().reno = 1
+	ui.sim._reno_day(ui.sim.player())
+	ui.show_manage(ui.TABS.find("设施"))
+	await shot("29e_done")
+	ui.sim.player().cond = 60.0
+	ui.show_manage(ui.tab)
+	await press("看照片")
+	await shot("29f_aged")
+	await press("关闭")
+	ui.sim.player().cond = 98.0
+	ui.show_manage(ui.tab)
+	await press("选档次和风格")
+	await press("高档")
+	await shot("26_styles")
+	await press("度假村")
+	await shot("26b_resort")
+	await press("取消")
+	ui.sim.s.sel = int(ui.sim.mine()[0].id)
+	await press("口碑")
+	await shot("27_stars")
+	await press("经营")
+	await press("员工餐")
+	ui.left_scroll.scroll_vertical = 2000
+	await shot("28_mood")
+	var promo: Dictionary = ui.sim.player()
+	promo.fame = 42.0
+	await press("渠道")
+	await shot("36_promo")
+	promo.fame = 83.0
+	promo.viral = true
+	ui.show_manage(ui.tab)
+	await shot("36b_viral")
 	await press("回到酒店")
+	await shot("36c_hotel")
+	promo.viral = false
+	promo.fame = 0.0
+	await press("设施")
+	# 三家店：自己管一家，店长管一家，替业主管一家
+	await press("公司")
+	await press("再租一栋楼")
+	await press("滨江")
+	await shot("30_expand")
+	await press("下一步")
+	await finger.tap(finger.buttons().filter(func(b): return "店长" in b.text)[0])
+	await shot("31_expand_crew")
+	await press("签下租约")
+	await press("开业")
+	ui.sim._answer_managed({"lot": 9, "base": 0.04, "bonus": 0.1, "who": "两兄弟", "day": int(ui.sim.s.day)}, 0)
+	ui.sim.player().corp = [{"name": "一家设计院", "rooms": 4, "price": 300, "until": int(ui.sim.s.day) + 80}]
+	ui.sim.player().gear = {"bed": {"rooms": range(12), "day": int(ui.sim.s.day)}}
+	ui.day_seconds = 0.25
+	await play_until(int(ui.sim.s.day) + 16, 0.6)
+	ui.day_seconds = 1000000.0
+	ui.sim.s.event = {}
+	ui.sim.s.queue = []
+	await shot("32_three")
+	for t in ui.TABS:
+		await press(t)
+		await shot("33_%d" % ui.TABS.find(t))
+	await press("设施")
+	await finger.tap(finger.buttons().filter(func(b): return b.text == "选房间")[1])
+	for room in ["301", "302", "405"]:
+		await press(room)
+	await shot("34_rooms")
+	await press("取消")
+	ui.sim.s.event = ui.sim._lease_offer(ui.sim.player(), int(ui.sim.s.day) - 1)
+	ui.sim.s.event.t = 0.0
+	await press("回到酒店")
+	await shot("35_lease")
+	ui.sim.s.event = {}
+	ui.sim.s.sel = int(ui.sim.mine()[0].id)
+	ui.show_hotel()
 	ui.day_seconds = 1.0
 	await play_until(int(ui.sim.s.day) + 2, 0.7)
 	await shot("16_building")

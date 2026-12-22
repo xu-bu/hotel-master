@@ -14,6 +14,11 @@ func start(game_seed: int, lot: int, cleaners: int, desk: int):
 	var sim = Sim.new()
 	sim.new_game(game_seed)
 	sim.choose_lot(lot)
+	var h: Dictionary = sim.player()
+	sim.s.co.cash += Sim.takeover_fee(Sim.LOTS[lot])  # 这里测的是经营，转让费和空楼另外测
+	if h.bare:
+		h.bare = false
+		h.free_days = 0
 	for i in cleaners:
 		sim.hire("cleaners")
 	for i in desk:
@@ -29,7 +34,7 @@ func run(sim, weeks: int) -> void:
 	for i in weeks:
 		var res: String = sim.advance()
 		while res == "event":
-			res = sim.resolve(0)
+			res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "corp", "manage", "lease", "sale", "stay"] else 0)
 		if res == "over":
 			return
 
@@ -95,18 +100,42 @@ func _init() -> void:
 	mid.answer(0)
 	check(warned and not "热水忽冷忽热" in str(mid.warnings()), "热水修好后，提醒马上消失")
 
+	# 工资：全职岗位扣掉单位社保约 1370 后，要高过杭州主城区的月最低工资 2660 元（2026-10）
+	var full: int = mini(Sim.WAGE_MONTH.desk, Sim.WAGE_MONTH.cleaners) - 1370
+	check(full > 2660, "全职员工的工资最低 ¥%d，高于杭州最低工资" % full)
+	var pay := int(Sim.WAGE_MONTH.desk) + int(Sim.WAGE_MONTH.cleaners) + int(Sim.WAGE_MONTH.tech)
+	check(absf(Sim.wages_week({"policy": {"desk": 1, "cleaners": 1}, "tech": 1}) * 52.0 - pay * 12.0) < 1.0, "一年发的工资正好是 12 个月")
+
+	# 淡旺季：3 月开局，春秋旺、冬天淡，二季度约是一季度的 1.3 倍
+	check(Sim.month_of(0) == 3 and Sim.month_of(363) == 2, "3 月 1 日开局")
+	var quarter := {1: 0.0, 2: 0.0}
+	for d in 364:
+		var q := (Sim.month_of(d) + 2) / 3
+		if quarter.has(q):
+			quarter[q] += (Sim.season_of(d, "family") + Sim.season_of(d, "business")) / 182.0
+	check(absf(quarter[2] / quarter[1] - 1.3) < 0.1, "二季度客流是一季度的 %.2f 倍" % (quarter[2] / quarter[1]))
+
+	# 签约前选好员工，第一天就能开业；取消招聘全额退钱
+	var crew = Sim.new()
+	crew.new_game(3)
+	crew.choose_lot(4, {"desk": 1, "cleaners": 2, "tech": 0})
+	check(crew.open_hotel(), "带够人签约，第一天就能开业")
+	var had := int(crew.s.co.cash)
+	crew.hire("desk")
+	check(crew.cancel_hire("desk") and int(crew.s.co.cash) == had and not crew.cancel_hire("desk"), "取消招聘退回全部招聘费，也不能重复退")
+
 	# 实时播放：一天里显示的现金从昨晚的数接上，走到真实现金；房间状态和住客数对得上
 	var live = start(11, 5, 2, 1)
 	var ok_cash := true
 	var ok_rooms := true
 	var checkins := 0
 	for d in 60:
-		var before := float(live.player().cash)
+		var before := float(live.s.co.cash)
 		live.begin_day()
 		live.s.clock = 0.0
 		ok_cash = ok_cash and absf(live.live_cash() - before) < 1.5
 		live.s.clock = 1.0
-		ok_cash = ok_cash and absf(live.live_cash() - float(live.player().cash)) < 1.5
+		ok_cash = ok_cash and absf(live.live_cash() - float(live.s.co.cash)) < 1.5
 		var on := 0
 		for room in live.player().board:
 			if live.room_state(room) == "on":
@@ -136,13 +165,24 @@ func _init() -> void:
 	var g = start(21, 4, 2, 1)
 	check(g.credit_line() == 0 and not g.start_floor() and not g.start_lift(), "刚开业借不到钱，租来的楼不能加盖或装电梯")
 	run(g, 14)
-	g.player().cash = 3000000
+	g.s.co.cash = 3000000
 	for i in 13:
 		g.s.history[-1 - i].op = 30000.0
+	for lot in Sim.LOTS:
+		var years: float = g.base_price({"lot": lot.id, "price_months": Sim.PRICE_MONTHS}) / (lot.rent * 12.0)
+		check(years >= 20.0 and years <= 30.0, "%s：楼价等于 %.0f 年租金" % [lot.area, years])
 	var worth: float = g.net_worth()
 	check(g.buy_building(true) and g.player().owned, "有钱有利润，可以买楼")
 	check(absf(g.net_worth() - worth) < 10.0, "买楼那一刻净资产不变")
-	g.player().loans = []  # 测工程，不测还款
+	check(g.debt_service() > g.player().rent, "贷款买楼后，每月还款 ¥%d，比原来的月租 ¥%d 高" % [g.debt_service(), g.player().rent])
+	# 老存档里已经买下的楼，市价仍按当年的算法
+	var bought = Sim.new()
+	bought.s = bytes_to_var(var_to_bytes(g.s))
+	bought.s.erase("rules")
+	bought.player().erase("price_months")
+	bought.migrate()
+	check(is_equal_approx(bought.base_price(bought.player()), bought.player().rent * 48.0), "老存档里买下的楼，不会突然涨价")
+	g.s.co.loans = []  # 测工程，不测还款
 	check(g.start_floor(), "自己的楼可以申请加盖")
 	for i in 60:
 		if g.player().build.is_empty():
@@ -154,6 +194,80 @@ func _init() -> void:
 	check(g.start_lift(), "可以装电梯")
 	run(g, 4)
 	check(g.player().lift and g.player().floors == 4 and g.player().rooms == 20, "电梯完工：%d 层 %d 间" % [g.player().floors, g.player().rooms])
+
+	# 破产公司的资产：先查、再买、再卖
+	var seen := {}
+	for sd in 40:
+		var z = start(sd, 0, 1, 1)
+		z.s.co.cash = 9000000
+		for day in range(1, 365):
+			z.s.day = day
+			z.s.event = {}
+			z._maybe_deal(day)
+			if not z.s.event.is_empty():
+				var e: Dictionary = z.s.event
+				seen[e.asset] = int(seen.get(e.asset, 0)) + 1
+				if day < Sim.DEAL_FROM_DAY or e.price > e.worth * 2.5 or e.price < 10000:
+					seen.wrong = e
+	check(seen.size() == Sim.DEALS.size() and not seen.has("wrong"), "40 局每局一年，各种资产都出现过：%s" % seen)
+	var poor = start(1, 0, 1, 1)
+	var offered := 0
+	for day in range(56, 2000):
+		poor.s.co.cash = 40000
+		poor.s.event = {}
+		poor.s.day = day
+		poor._extend_econ()
+		poor._maybe_deal(day)
+		if not poor.s.event.is_empty():
+			offered += 1
+			if int(poor.s.event.price) > 40000:
+				offered = -9999
+	check(offered > 0, "只出现买得起的资产（现金 4 万时出现 %d 次）" % offered)
+	var d = start(9, 0, 1, 1)
+	run(d, 2)
+	d.begin_day()
+	d.s.clock = 0.5
+	d.s.event = {}
+	d.s.queue = []
+	d.s.co.cash = 500000
+	var offer := {"kind": "deal", "day": int(d.s.day) - 1, "t": 0.4, "asset": 1, "price": 150000, "fee": 2000, "worth": 200000.0, "bad": false, "title": "测试", "text": "", "options": ["查", "买", "不买"], "need": [2000, 150000, 0]}
+	d._push_event(offer.duplicate())
+	check(d.answer(0) and d.s.event.options.size() == 2 and d.s.co.cash == 498000, "花钱查清楚以后，再问买不买")
+	check(d.event_visible() and d.event_left() > 1.9, "查完以后重新有两天考虑，而且马上看得到")
+	var op0: float = d.week_profit(d.player().wk)
+	d.answer(0)
+	check(d.s.assets.size() == 1 and d.s.co.cash == 348000, "买下以后扣钱，资产到手")
+	check(d.week_profit(d.player().wk) == op0, "买卖资产不算进酒店利润，转让费不会虚高")
+	var id: int = d.s.assets[0].id
+	check(d.sell_asset(id) and not d.sell_asset(id), "可以挂牌卖，不能重复挂")
+	var span := 0
+	while not d.s.assets.is_empty() and span < 60:
+		d.end_day()
+		d.begin_day()
+		d.s.event = {}
+		span += 1
+	check(absi(span - int(Sim.DEALS[1].days)) <= 1, "挂牌 %d 天后卖掉" % span)
+	d.s.event = {}
+	offer.day = int(d.s.day) - 1
+	offer.bad = true
+	offer.worth = 90000.0
+	d.s.co.cash = 500000
+	d._push_event(offer.duplicate())
+	d.answer(1)
+	var value: float = d.asset_value(d.s.assets[0])
+	check(d.s.assets[0].bad and value < 150000.0, "没查就买，可能买到有问题的，只值 ¥%d" % value)
+	d.sell_asset(d.s.assets[0].id)
+	d.rush_asset(d.s.assets[0].id)
+	check(d.s.co.cash == 350000 + int(round(value * Sim.RUSH_SALE)) and d.s.assets.is_empty() and not d.has_job("sell"), "急售马上到账，挂牌也一起取消")
+	d._push_event(offer.duplicate())
+	d.s.co.cash = 1000
+	d.answer(1)
+	check(d.s.assets.is_empty() and d.s.co.cash == 1000, "钱不够就买不成，也不扣钱")
+	d.s.event = {}
+	d.s.queue = []
+	d._push_event(offer.duplicate())
+	d.s.day += 5
+	check(d.expire_event() != "" and d.s.assets.is_empty(), "过期不处理，等于不买")
 
 	# 员工辞职后低于最少配置，要停下来问玩家
 	var q = start(3, 0, 1, 1)
@@ -181,7 +295,7 @@ func _init() -> void:
 	n.renovate()
 	check(Sim.sellable(n.player()) == 5 and not n.renovate(), "翻修期间 10 间房只能卖 5 间，也不能重复开工")
 	run(n, 3)
-	check(n.player().cond > 85.0 and Sim.sellable(n.player()) == 10, "第三周已经完工，房间状态变成 %.0f" % n.player().cond)
+	check(n.player().cond > Sim.RENO_COND - 1.0 and Sim.sellable(n.player()) == 10, "第三周已经完工，房间状态变成 %.0f" % n.player().cond)
 
 	# 房价上限：超过上限后几乎没人来，房间再新也一样
 	var pricey = start(5, 0, 1, 1)
@@ -192,7 +306,7 @@ func _init() -> void:
 	pp.discount = 0
 	pricey.set_policy(pp)
 	run(pricey, 4)
-	check(nights(pricey) / pricey.s.history.size() < 0.1, "老城区定价 ¥450、房间 95 分，入住率 %d%%" % int(nights(pricey) / pricey.s.history.size() * 100))
+	check(nights(pricey) / pricey.s.history.size() < 0.1, "河坊街定价 ¥450、房间 95 分，入住率 %d%%" % int(nights(pricey) / pricey.s.history.size() * 100))
 
 	# 存档往返
 	var copy = Sim.new()

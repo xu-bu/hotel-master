@@ -6,3 +6,5 @@
 *.keystore
 *.jks
 export_credentials.cfg
+art/styles/*/room_old_raw.png
+__pycache__/

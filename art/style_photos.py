@@ -1,0 +1,132 @@
+"""装修风格的照片：每种风格有外观、房间，各有新装修和老化后两张。
+看提示词：python3 art/style_photos.py show [风格]
+只生成新图：python3 art/style_photos.py new 风格 [种子]
+生成老化图：python3 art/style_photos.py old 风格 [种子]    先检查新图，老化图是从新图改出来的
+已有的图会跳过。旧房间先存成 room_old_raw.png，再用 art/fade.py 和新图叠成 room_old.png。
+"""
+import pathlib
+import struct
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).parent
+END = "shot on 35mm, realistic, high detail, neutral color grading."
+STREET = "on a street in a Chinese city"
+# 只拍门口和下面两层，2 层的小楼和 8 层的高楼都能用
+VIEW = "Straight-on street-level view of the entrance and the lowest two floors of a hotel {place}. The hotel facade fills the entire frame from edge to edge and continues above it. {front} Centered above the entrance, a large blank plain {board} sign board with an empty surface, facing the camera. Soft overcast daylight. Architectural photography, " + END
+ROOM = "Interior of a hotel guest room in a Chinese building. {room} Real estate photography, " + END
+
+# 风格: (位置, 门面, 招牌, 房间)
+STYLES = {
+    "hostel": (STREET, "Plain cream-painted plaster walls, aluminium-framed windows, a simple aluminium and glass door, a concrete step, one potted plant. A very cheap old-fashioned guesthouse, freshly redone and tidy.", "white painted", "Very small and very cheap old-fashioned guesthouse room, freshly redone and clean: plain white walls with a pale green painted lower half, two single beds on simple wooden frames with plain white sheets, a small wooden nightstand, a thermos flask, a simple wooden chair, old-style patterned floor tiles, a plain ceiling light. Daylight."),
+    "clean": (STREET, "Smooth freshly painted white walls, simple white-framed windows, a plain glass door, two green potted plants. Inexpensive but fresh.", "white painted", "Small and inexpensive but fresh: white walls, light simple furniture, a double bed with white sheets, pale curtains, one green plant, laminate floor. Bright daylight."),
+    "nordic": (STREET, "Light grey plaster walls, a pale wood door frame, black slim window frames, a small wooden bench and a planter by the door. Inexpensive and neat.", "pale wood", "Small and inexpensive: light wood and white furniture, a double bed with soft grey textiles, a simple pendant lamp, pale wood floor. Bright soft daylight."),
+    "loft": (STREET, "Exposed red brick and raw concrete, black steel grid windows, a black metal door, simple black wall lamps. Inexpensive industrial look.", "dark metal", "Small and inexpensive industrial style: bare concrete-look walls, black metal pipe shelves, a double bed on a black metal frame, simple hanging bulbs, dark wood floor. Daylight from a grid window."),
+    "business": (STREET, "Grey stone surround, large clean windows, automatic glass doors, a tidy canopy with recessed lights.", "brushed metal", "Modern midscale business room: a proper desk with an office chair, a large bed with a padded headboard, grey patterned carpet, dark wood veneer panels, layered lighting, a wall-mounted television."),
+    "wood": (STREET, "Vertical natural oak slats across the front, a sliding wood and glass door, plain warm paper lanterns, a small bed of gravel and moss.", "oak", "Calm Japanese-inspired midscale room: natural oak panels, a low platform bed with linen textiles, paper-style lamps, a small low table, warm soft light."),
+    "luxe": (STREET, "Pale marble surround with thin brass trim, tall windows, warm uplights, a polished glass and brass door.", "dark, brass-edged", "Upscale room: marble wall behind a large bed with a velvet headboard, brass trim, a large mirror, designer lamps, thick carpet, indirect warm light."),
+    "chinese": (STREET, "Dark wood lattice screens over pale stone, a pair of dark lattice doors, a stone step, two bamboo planters.", "dark lacquered wood", "Upscale contemporary Chinese style: dark wood lattice screens, an ink-wash mountain landscape painting, a large bed with fine fabrics, brass details, a tea table, indirect light."),
+    "designer": (STREET, "A bold one-of-a-kind facade by an architect: sculptural curved white plaster arches, one deep terracotta-coloured wall, an oversized round window, a tall narrow arched door.", "matte white", "Upscale designer boutique room, one of a kind: curved plaster walls, a sculptural bed platform, one bold terracotta-coloured wall, an iconic sculptural armchair, a large abstract artwork, unusual handmade lamps, terrazzo floor."),
+    "grand": ("on a wide avenue in a Chinese city", "A tall grand entrance of dark polished stone with a deep canopy, double-height glass, an abstract bronze sculpture beside the door, elegant lighting.", "polished stone", "Very large ultra-luxury room: book-matched marble, fine art, custom furniture, a very large bed, a separate sitting area, floor-to-ceiling windows with a city view, flawless finishes."),
+    "heritage": (STREET, "A magnificent carved dark timber gate with bronze fittings, grey brick walls, a pair of stone lions, wide stone steps, warm silk lanterns without any marks.", "red lacquered wood", "Very large ultra-luxury classical Chinese room: precious dark carved wood, silk wall panels, antique-style furniture and blue-and-white ceramics, a canopy bed, soft indirect light."),
+    "lakeside": ("beside a calm lake in a Chinese city", "An open pale timber entrance pavilion with a wide roof, a reflecting pool, stone path and willows.", "natural wood", "Very spacious resort room: pale wood and linen, a large bed facing a wide terrace over a calm lake, a daybed, full-height sliding doors open to the water, soft morning light."),
+    "garden": ("beside a pond in a Chinese city", "A long white garden wall with dark roof tiles and a round moon gate as the entrance, bamboo, scholar rocks, a stone path.", "dark wood", "Very spacious resort room in a classical Jiangnan garden: white walls and dark timber, a large bed, full-height doors open to a small courtyard with bamboo, rocks and a pond, soft daylight."),
+}
+# 分寸：干净、还在好好经营，但一眼看得出旧。不能比“破旧”档（梧桐里 7 号）还破，也不能轻到和新图分不出来。
+# 不写裂缝、破损，也不写“没有裂缝”：提到就会画出来
+OLD_OUT = "The same place after about eight years without repainting, still open, swept and looked after, but clearly dated: wall surfaces have turned uneven and greyish, distinct grey rain streaks run down below every window sill and ledge, colours are sun-faded and paler, wood and metal have gone dull, scuffs along the base of the wall. The {board} sign board is faded and stained, still blank."
+OLD_IN = "The furniture is old and heavily used after ten years of daily guests, while the room is clean and tidy: {worn}. The bed linen is thin, creased and off-white. Walls a little yellowed."
+# 每种风格里旧得最明显的家具
+WORN = {
+    "hostel": "the wooden bed frames and nightstand have worn varnish, pale scratches and chipped corners, the chair seat is rubbed bare, the green paint on the lower walls is dull and scuffed, the floor tiles are worn dull along the path between the beds",
+    "clean": "the white desk and cabinet have yellowed, with chipped corners and dark worn edges, the chair seat is rubbed and stained, the curtains are faded and limp, the laminate floor is scratched and dull beside the bed",
+    "nordic": "the wooden table top has pale scratches and water rings, the white chair seats are yellowed and scuffed, the nightstand corners are chipped, the grey blanket is pilled, matted and faded, the wooden floor is scratched and dull",
+    "loft": "the black paint on the pipes and bed frame is rubbed off to bare metal in places, the wooden shelves are scratched and stained with water rings, the mattress edge sags, the wooden floor is scuffed and dull beside the bed",
+    "business": "the office chair fabric is pilled and flattened, the desk edge veneer is chipped with pale scratches and water rings, the padded headboard is rubbed shiny and greyish in the middle, the carpet is flattened and faded along the walking path, the lampshades are yellowed",
+    "wood": "the oak has darkened unevenly with grey hand marks, the low table has water rings and pale scratches, the paper lampshades are yellowed, the linen cushions are flattened and faded, the bed platform edge is scuffed",
+    "luxe": "the velvet headboard is crushed and faded with shiny rubbed patches, the brass trim is tarnished and spotted, the carpet is flattened along the walking path, the armchair seat sags, the lampshades are yellowed, the mirror edge has dark spots",
+    "chinese": "the dark lacquer is rubbed pale on the chair arms and table edges, the tea table has water rings and scratches, the brass details are tarnished, the seat cushions are flattened and faded, the lampshades are yellowed",
+    "designer": "the armchair fabric is pilled, matted and grey-brown on the seat and armrests with a sagging caved-in seat cushion, the black side table has chipped corners and pale scratches and water rings on its top, the lamp base is chipped, the lampshades are yellowed and slightly crooked, the round cushion is flattened and faded, the edge of the bed platform is scuffed and worn grey",
+    "grand": "the sofa upholstery is pilled and sagging with greyish seats, the marble has lost its shine and looks dull, the metal trim is tarnished, the carpet is flattened along the walking path, the table edges are chipped, the curtains are faded",
+    "heritage": "the dark lacquer is rubbed pale on the chair arms and table edges, the silk wall panels are faded and yellowed, the canopy fabric is limp and faded, the seat cushions are flattened, the bronze fittings are tarnished, the carpet is worn along the walking path",
+    "lakeside": "the pale wood has turned grey and blotchy near the terrace doors, the daybed cushions are flattened, faded and stained, the linen curtains are limp and yellowed, the table has water rings, the floor boards are scratched and dull",
+    "garden": "the dark wood is sun-bleached near the doors with rubbed pale edges, the seat cushions are flattened and faded, the tea table has water rings and scratches, the lampshades are yellowed, the floor is scuffed and dull",
+}
+# 中档以上：新图的提示词里全是“高级、抛光、精致”，老化写在后面压不过它们，画出来和新的一样。
+# 所以这几种把旧写在最前面，去掉奢华的词，外墙也逐个写怎么旧。
+WORN_OUT = {
+    "business": "the grey stone is marked with long dark rain streaks and whitish mineral stains, the brushed metal sign board and canopy have gone dull and blotchy with water marks, the window frames are chalky and faded",
+    "wood": "the oak slats have weathered to an uneven silver grey with dark water stains near the bottom, the paper lanterns are yellowed and stained, the concrete base has dark damp marks, the wooden sign board is greyed and blotchy",
+    "luxe": "the pale marble is yellowed with long brown and grey rain streaks, the brass trim has turned dark brown with dull green spots, the dark sign board is faded to a chalky uneven grey",
+    "chinese": "the dark lacquer on the wood is faded, chalky and rubbed pale along the lower edges of the doors, the pale stone has long dark rain streaks, the bamboo is thin and yellowing, the sign board is faded to a chalky uneven grey",
+    "grand": "the dark polished stone has gone dull with whitish mineral streaks, the pale upper walls have long dark rain streaks below every window sill, the bronze sculpture has green stains, the sign board is faded to a chalky uneven grey",
+    "heritage": "the red sign board is faded to a dull brownish pink, the timber gate is dry and bleached with its lacquer rubbed pale, the bronze fittings are dull green, the grey bricks have white salt stains, moss grows on the roof tiles, the lanterns are yellowed",
+    "lakeside": "the timber pavilion has weathered to an uneven silver grey with dark water stains, the upper walls have long dark rain streaks below every window sill, the stone edge of the pool has a green algae line, the wooden sign board is greyed and blotchy",
+    "garden": "the white walls have grey-black damp stains along the bottom and long dark rain streaks below every window and roof edge, moss grows on the roof tiles, the dark wood is faded and dry, the sign board is faded to a chalky uneven grey",
+}
+FANCY = ["Upscale ", "Modern midscale ", "midscale ", "ultra-luxury ", "precious ", "fine ", "elegant ", "polished ", "magnificent ", ", flawless finishes", "thick ", "grand ", "designer ", "warm uplights, "]
+OLD_VIEW = "Documentary photo of an old hotel in a Chinese city that has not been renovated for eight years, still open, lit and well kept, but visibly weathered: {worn}. " + VIEW.replace("Architectural photography", "Documentary photography")
+OLD_ROOM = "Documentary photo of a tired, heavily used old hotel guest room in a Chinese building, ten years without refurbishment, clean and tidy but visibly worn: {worn}. The bed linen is thin, creased and off-white. Walls a little yellowed. {room} Documentary photography, " + END
+
+
+def plain(text):
+    for w in FANCY:
+        text = text.replace(w, "")
+    return text
+
+
+AGE_STRENGTH = {"exterior_old": "0.4", "room_old": "0.5"}  # 越大越像新图；房间 0.4 会换掉挂画和灯
+
+
+def prompts(key):
+    place, front, board, room = STYLES[key]
+    if key in WORN_OUT:
+        return {
+            "exterior": VIEW.format(place=place, front=front, board=board),
+            "room": ROOM.format(room=room),
+            "exterior_old": OLD_VIEW.format(worn=WORN_OUT[key], place=place, front=plain(front), board=plain(board + " ").strip()),
+            "room_old": OLD_ROOM.format(worn=WORN[key], room=plain(room)),
+        }
+    new_out = VIEW.format(place=place, front=front, board=board)
+    new_in = ROOM.format(room=room)
+    return {
+        "exterior": new_out,
+        "room": new_in,
+        "exterior_old": new_out.replace(" Centered above", " " + OLD_OUT.format(board=board) + " Centered above").replace("freshly painted ", "").replace("Inexpensive but fresh.", "Inexpensive.").replace(", freshly redone and tidy", ""),
+        "room_old": new_in.replace(" Real estate", " " + OLD_IN.format(worn=WORN[key]) + " Real estate").replace("inexpensive but fresh", "inexpensive").replace(", freshly redone and clean", ""),
+    }
+
+
+def strip(path):
+    """mflux 会把本机路径和用户名写进 PNG，仓库是公开的，只留画面本身"""
+    data = path.read_bytes()
+    out, at = data[:8], 8
+    while at < len(data):
+        end = at + 12 + struct.unpack(">I", data[at:at + 4])[0]
+        if data[at + 4:at + 8] in (b"IHDR", b"PLTE", b"tRNS", b"IDAT", b"IEND"):
+            out += data[at:end]
+        at = end
+    path.write_bytes(out)
+
+
+def make(kind, key, seed="1"):
+    out = HERE / "styles" / key
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in prompts(key).items():
+        to = out / f"{name}{'_raw' if name == 'room_old' else ''}.png"
+        if to.exists() or name.endswith("_old") != (kind == "old"):
+            continue
+        cmd = ["mflux-generate-krea2", "-m", "krea-2", "-q", "8", "--seed", seed, "--width", "1024", "--height", "768", "--output", str(to), "--prompt", text]
+        if name.endswith("_old"):
+            cmd += ["--image-path", str(out / f"{name[:-4]}.png"), "--image-strength", AGE_STRENGTH[name]]
+        subprocess.run(cmd, check=True)
+        strip(to)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] in ["new", "old"]:
+        make(*sys.argv[1:])
+    else:
+        for k in sys.argv[2:] or STYLES:
+            for name, text in prompts(k).items():
+                print(f"[{k} / {name}]\n{text}\n")
