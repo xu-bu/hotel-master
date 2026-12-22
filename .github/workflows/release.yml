@@ -1,0 +1,90 @@
+name: Release APK
+# APK 只在这里构建，并发布到 Release。本地不生成 APK。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+env:
+  GODOT: 4.8-stable
+  GODOT_DIR: 4.8.stable
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Godot and Android templates
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/$GODOT"
+          mkdir -p "$RUNNER_TEMP/godot" && cd "$RUNNER_TEMP/godot"
+          for f in "Godot_v${GODOT}_linux.x86_64.zip" "Godot_v${GODOT}_export_templates.tpz" SHA512-SUMS.txt; do
+            curl -fsSL --retry 3 -O "$base/$f"
+          done
+          sha512sum --check --ignore-missing SHA512-SUMS.txt
+          unzip -q "Godot_v${GODOT}_linux.x86_64.zip"
+          sudo install "Godot_v${GODOT}_linux.x86_64" /usr/local/bin/godot
+          dest="$HOME/.local/share/godot/export_templates/$GODOT_DIR"
+          mkdir -p "$dest"
+          unzip -q -j "Godot_v${GODOT}_export_templates.tpz" 'templates/android_*.apk' templates/version.txt -d "$dest"
+          cat "$dest/version.txt"
+      - name: Run tests
+        run: |
+          timeout 60 godot --headless --path . --import
+          timeout 120 godot --headless --path . -s tests/run_tests.gd
+      - name: Set version
+        id: v
+        run: |
+          set -euo pipefail
+          v="0.1.$GITHUB_RUN_NUMBER"
+          sed -i "s|^version/code=.*|version/code=$GITHUB_RUN_NUMBER|; s|^version/name=.*|version/name=\"$v\"|" export_presets.cfg
+          sed -i "s|^config/version=.*|config/version=\"$v\"|" project.godot
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+      - name: Build signed APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.KEY_ALIAS }}
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for n in KEYSTORE_BASE64 GODOT_ANDROID_KEYSTORE_RELEASE_USER GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD; do
+            [[ -n "${!n}" ]] || { echo "::error::缺少签名密钥 $n"; exit 1; }
+          done
+          umask 077
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"
+          trap 'rm -f "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH"' EXIT
+          mkdir -p "$HOME/.config/godot" out
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          EOF
+          timeout 600 godot --headless --path . --export-release Android "out/hotel-master-${{ steps.v.outputs.name }}.apk"
+      - name: Verify APK
+        run: |
+          set -euo pipefail
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          apk="$(ls out/*.apk)"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt2" dump badging "$apk" | grep -E '^(package|application-label:|native-code|targetSdkVersion|sdkVersion)'
+          ls -lh out
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "v${{ steps.v.outputs.name }}" out/*.apk
+          --target "$GITHUB_SHA"
+          --title "Hotel Master ${{ steps.v.outputs.name }}"
+          --notes "安卓平板安装包（arm64）。下载后直接安装，第一次要允许安装未知来源的应用。"
