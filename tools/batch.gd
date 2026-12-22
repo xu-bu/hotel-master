@@ -20,6 +20,17 @@ const STRATS := {
 }
 
 
+# 长期发展路线：godot ... -- 局数 周数 地段 grow
+const GROW := {
+	"一直租": {},
+	"攒钱买楼": {"buy": true},
+	"借钱买楼": {"buy": true, "borrow": true},
+	"买楼再加盖": {"buy": true, "floors": true},
+	"借满一路加盖": {"buy": true, "borrow": true, "floors": true, "greedy": true},
+	"浮动利率加盖": {"buy": true, "borrow": true, "floors": true, "greedy": true, "float": true},
+}
+
+
 # 对照实验用同一套经营方法，每次只改一个条件
 const PROBE := {
 	"现状": {},
@@ -43,9 +54,10 @@ func _init() -> void:
 	var strats: Dictionary = STRATS
 	if args.size() > 3:
 		strats = {}
-		for k in PROBE:
-			var st: Dictionary = PROBE[k].duplicate(true)
-			st.merge({"service": true, "adapt": true, "overbook": 5})
+		var source: Dictionary = GROW if args[3] == "grow" else PROBE
+		for k in source:
+			var st: Dictionary = source[k].duplicate(true)
+			st.merge({"service": true, "adapt": true, "overbook": 5, "reno": 58})
 			strats[k] = st
 	for lot in Sim.LOTS:
 		if only >= 0 and int(lot.id) != only:
@@ -59,10 +71,19 @@ func _init() -> void:
 			var adr := 0.0
 			var n := 0
 			var lived := 0
+			var fore := 0
+			var bought := 0
+			var floors := 0
+			var rooms := 0
 			for g in games:
 				var sim = play(g + 1, int(lot.id), strats[k], weeks)
 				if sim.s.over == "bankrupt":
 					dead += 1
+				elif sim.s.over == "foreclosed":
+					fore += 1
+				bought += 1 if sim.player().owned else 0
+				floors += int(sim.player().floors)
+				rooms += int(sim.player().rooms)
 				worth.append(sim.sale_value() if sim.s.over == "" else 0.0)
 				lived += sim.s.history.size()
 				for rec in sim.s.history:
@@ -71,8 +92,49 @@ func _init() -> void:
 					adr += rec.adr
 					n += 1
 			worth.sort()
-			print("  %-8s 破产 %3d%%  净值中位 %8s  入住 %2d%%  均价 %3d  评分 %.2f  平均撑 %d 周" % [k, dead * 100 / games, Sim.money(worth[games / 2]), int(occ / n * 100), int(adr / n), rat / n, lived / games])
+			print("  %-8s 破产 %3d%%  净值中位 %8s  入住 %2d%%  均价 %3d  评分 %.2f  平均撑 %d 周%s" % [k, dead * 100 / games, Sim.money(worth[games / 2]), int(occ / n * 100), int(adr / n), rat / n, lived / games, "" if args.size() < 4 else "  被收回 %d%%  买楼 %d%%  平均 %.1f 层 %.0f 间" % [fore * 100 / games, bought * 100 / games, floors / float(games), rooms / float(games)]])
 	quit()
+
+
+## 招到需要的人数，开头几天等人到齐就开业
+static func staff_up(sim, cleaners: int) -> void:
+	var h: Dictionary = sim.player()
+	for i in sim.min_desk(h) - sim.staff("desk") - sim.hiring("desk"):
+		sim.hire("desk")
+	for i in cleaners - sim.staff("cleaners") - sim.hiring("cleaners"):
+		sim.hire("cleaners")
+	if sim.staff("cleaners") > cleaners:
+		sim.fire("cleaners")
+	if int(h.policy.maint) == 2 and sim.staff("tech") + sim.hiring("tech") == 0:
+		sim.hire("tech")
+	var guard := 0
+	while not h.open and guard < 6 and sim.s.over == "":
+		if sim.open_hotel():
+			break
+		sim.begin_day()
+		sim.end_day()
+		guard += 1
+
+
+static func _grow(sim, h: Dictionary, st: Dictionary) -> void:
+	var fixed: bool = not st.get("float", false)
+	var spare := 25000 if st.get("greedy", false) else 60000
+	if st.get("buy", false) and not h.owned:
+		var gap: int = sim.cash_to_buy(h) + spare - int(h.cash)
+		if gap > 0 and st.get("borrow", false) and sim.credit_line() >= gap:
+			sim.borrow(gap, fixed)
+		if int(h.cash) >= sim.cash_to_buy(h) + spare:
+			sim.buy_building(fixed)
+	if st.get("floors", false) and h.owned:
+		var lift_next: bool = not h.lift and (int(h.floors) >= 3 or (not h.build.is_empty() and h.build.stage == "wait_lift"))
+		var need: int = (sim.LIFT_COST if lift_next else sim.floor_cost(h)) + spare
+		if int(h.cash) < need and st.get("borrow", false) and sim.credit_line() >= need - int(h.cash):
+			sim.borrow(need - int(h.cash), fixed)
+		if int(h.cash) >= need:
+			if lift_next:
+				sim.start_lift()
+			else:
+				sim.start_floor()
 
 
 static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
@@ -85,6 +147,7 @@ static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
 		h[k] = st.set[k]
 	h.cash += int(st.get("cash", 0))
 	var mult: float = st.get("price", 1.0)
+	var extra := 0
 	for w in weeks:
 		var p: Dictionary = h.policy.duplicate()
 		var fair: float = sim.fair_price(h)
@@ -93,21 +156,20 @@ static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
 			if rec.occ > 0.85: mult += 0.04
 			elif rec.occ < 0.68: mult -= 0.04
 			mult = clampf(mult, 0.75, 1.4)
-			if h.fatigue > 60: p.cleaners = mini(3, p.cleaners + 1)
-			elif h.fatigue < 3: p.cleaners -= 1
+			if h.fatigue > 60: extra = mini(4, extra + 1)
+			elif h.fatigue < 3: extra = maxi(0, extra - 1)
 		p.weekday = int(fair * mult)
 		p.weekend = int(fair * mult * 1.05)
 		p.overbook = st.get("overbook", 0)
 		p.maint = st.get("maint", 1)
-		if st.get("staff", true):
-			p.desk = 1
-			p.cleaners = maxi(p.cleaners, sim.min_cleaners(h) + int(st.get("cleaners", 0)))
 		sim.set_policy(p)
 		if st.get("staff", true):
-			sim.open_hotel()
+			var want: int = sim.min_cleaners(h) + int(st.get("cleaners", 0)) + extra
+			staff_up(sim, want)
+		_grow(sim, h, st)
 		if st.has("reno") and h.cond < st.reno and h.reno == 0 and h.cash > sim.renovation_cost(h) + 25000:
 			sim.renovate()
-		if st.get("service", false) and h.wear > 55 and h.cash > 12000:
+		if st.get("service", false) and h.wear > 55 and not sim.has_job("service") and h.cash > 12000:
 			sim.service()
 		var res: String = sim.advance()
 		while res == "event":
