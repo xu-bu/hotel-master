@@ -811,6 +811,7 @@ func show_hotel() -> void:
 
 	var foot := _row(root)
 	_button(foot, "菜单", _to_title)
+	_button(foot, "重开", _restart)
 	for i in TABS.size():
 		_button(foot, TABS[i], func(): show_manage(i)).size_flags_horizontal = SIZE_EXPAND_FILL
 	open_button = _button(foot, "开业", _open, true, "open")
@@ -822,6 +823,15 @@ func show_hotel() -> void:
 func _to_title() -> void:
 	save_game()
 	show_title()
+
+
+func _restart() -> void:
+	_confirm("重开一局？", "只有一个存档。重开会清空现在的进度，不能反悔。", "重开一局", func():
+		delete_save()
+		picked = 0
+		sim = Sim.new()
+		sim.new_game(randi_range(1, 999999))
+		show_city())
 
 
 func _scroll_col(parent: Node) -> VBoxContainer:
@@ -1096,6 +1106,7 @@ func show_manage(which: int) -> void:
 	if sim.player().managed:
 		_label(info, "业主的钱 %s" % _yuan(sim.live_cash()), 20, C.AMBER)
 	_label(info, "现金 %s" % _yuan(sim.live_cash({})), 22, C.TEXT, true)
+	_button(info, "重开", _restart)
 	if not TABS[tab] in ["账本", "公司"]:  # 这两页看的是全公司
 		_chip_row(root)
 	var mid := _row(root)
@@ -1126,7 +1137,7 @@ func _did() -> void:
 	show_manage(tab)
 
 
-func _step_row(parent: Node, title: String, hint: String, value: String, minus_on: bool, plus_on: bool, on_minus: Callable, on_plus: Callable) -> void:
+func _step_row(parent: Node, title: String, hint: String, value: String, minus_on: bool, plus_on: bool, on_minus: Callable, on_plus: Callable, value_color := C.TEXT, plus_sound := "click") -> void:
 	var r := _row(parent)
 	var v := _col(r)
 	v.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -1135,11 +1146,11 @@ func _step_row(parent: Node, title: String, hint: String, value: String, minus_o
 	_label(v, title, 20)
 	_label(v, hint, 15, C.MUTED, false, true)
 	_button(r, "−", on_minus).disabled = not minus_on
-	var l := _label(r, value, 22, C.TEXT, true)
+	var l := _label(r, value, 22, value_color, true)
 	l.custom_minimum_size.x = 92
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.size_flags_vertical = SIZE_SHRINK_CENTER
-	_button(r, "+", on_plus).disabled = not plus_on
+	_button(r, "+", on_plus, false, plus_sound).disabled = not plus_on
 
 
 func _stepper(parent: Node, key: String, title: String, hint: String, value: String, step: int, lo: int, hi: int, on := true) -> void:
@@ -1179,7 +1190,8 @@ func _staff_row(parent: Node, role: String, hint: String) -> void:
 				_did(),
 		func():
 			sim.hire(role)
-			_did())
+			_did(),
+		C.AMBER if coming > 0 else C.TEXT, "hire")
 
 
 func _tab_rules(v: Node, w: Node) -> void:
@@ -1194,7 +1206,7 @@ func _tab_rules(v: Node, w: Node) -> void:
 	_stepper(v, "surge", "快满房时涨价", "预测入住率超过 85% 时", "+%d%%" % p.surge, 5, 0, 50)
 	_stepper(v, "discount", "冷清时降价", "预测入住率低于 50% 时", "−%d%%" % p.discount, 5, 0, 40)
 	_stepper(v, "overbook", "超售", "多卖一些，抵消订了不来的客人", "%d%%" % p.overbook, 5, 0, 15)
-	_label(v, "员工，招人 ¥%s，%d 天到岗；辞退 ¥%s" % [Sim.money(Sim.HIRE_COST), Sim.HIRE_DAYS, Sim.money(Sim.FIRE_COST)], 20, C.AMBER, true)
+	_label(v, "员工，招人 ¥%s，%d 天到岗，辞退 ¥%s；橙色人数为在招、尚未到岗" % [Sim.money(Sim.HIRE_COST), Sim.HIRE_DAYS, Sim.money(Sim.FIRE_COST)], 20, C.AMBER, true, true)
 	_staff_row(v, "desk", "至少 %d 人，每人每月 ¥%s" % [Sim.min_desk(h), Sim.money(Sim.wage_of(h, "desk"))])
 	_staff_row(v, "cleaners", "至少 %d 人，每人每月 ¥%s，疲劳 %d" % [Sim.min_cleaners(h), Sim.money(Sim.wage_of(h, "cleaners")), int(h.fatigue)])
 	_staff_row(v, "tech", "兼职，“好保养”需要 1 人，每月 ¥%s" % Sim.money(Sim.wage_of(h, "tech")))
