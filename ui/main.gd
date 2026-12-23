@@ -667,8 +667,6 @@ func _crew_panel(v: Node, lot: Dictionary) -> void:
 	_pair(v, "签约后剩余现金", _yuan(left), C.AMBER, true)
 	if not expanding:
 		_label(v, "一个客人都没有的话，大约能撑 %.1f 个月。" % (left / float(wages + int(lot.rent))), 17, C.MUTED, false, true)
-	elif crew.get("mgr", {}).is_empty():
-		_label(v, "没有店长的店，你只能亲自管一家。", 17, C.RED, false, true)
 	if int(crew.desk) < least.desk or int(crew.cleaners) < least.cleaners:
 		_label(v, "低于最少配置，签约后还不能开业。", 17, C.RED, false, true)
 	_gap(v)
@@ -692,6 +690,13 @@ func _crew_panel(v: Node, lot: Dictionary) -> void:
 ## 开分店时一起选店长，三选一，也可以先不请
 func _crew_manager(v: Node, left: int) -> void:
 	_label(v, "店长（可以先不请）", 20)
+	var people := sim.total_staff(crew)
+	var need := Sim.managers_needed(people)
+	var have := sim.managers_hired()
+	if need > have:
+		_label(v, "全公司 %d 名员工，需要 %d 位店长，现有 %d 位，还差 %d 位。不请的话新店开不了门。" % [people, need, have, need - have], 17, C.RED, false, true)
+	else:
+		_label(v, "全公司 %d 名员工，%s，可以先不请。" % [people, "这个规模不用店长" if need == 0 else "现有 %d 位店长，够用" % have], 16, C.MUTED, false, true)
 	var r := _row(v)
 	var now: Dictionary = crew.get("mgr", {})
 	for who in sim.candidates():
@@ -1280,7 +1285,7 @@ func _manager_part(w: Node, h: Dictionary) -> void:
 			h.policy.auto = not h.policy.auto
 			_did()).size_flags_horizontal = SIZE_EXPAND_FILL
 		_button(r, "辞退（¥%s）" % Sim.money(Sim.FIRE_COST), func():
-			_confirm("辞退%s？" % h.mgr.name, "以后这家店要你亲自管。你只能亲自管一家，已经在管别的店的话，这家会马上停业。", "辞退", func():
+			_confirm("辞退%s？" % h.mgr.name, "以后这家店要你亲自管。员工总数超过你自己管得过来的规模时，这家会马上停业。", "辞退", func():
 				sim.fire_manager()
 				_did())).size_flags_horizontal = SIZE_EXPAND_FILL
 		return
@@ -1290,7 +1295,8 @@ func _manager_part(w: Node, h: Dictionary) -> void:
 	if not Sim.needs_manager(h):
 		_label(w, "廉价小店由守店的夫妻自己管，不用店长，也不影响你开别的店。房价和保养要你自己定；想省事也可以请一位。", 16, C.MUTED, false, true)
 	else:
-		_label(w, "你现在亲自管这家店。请了店长，才能同时开第二家。人选每周一换。", 16, C.MUTED, false, true)
+		_shortage_note(w)
+		_label(w, "人选每周一换。", 16, C.MUTED, false, true)
 	for who in sim.candidates():
 		var r := _row(w)
 		var c := _col(r)
@@ -1301,6 +1307,19 @@ func _manager_part(w: Node, h: Dictionary) -> void:
 		_button(r, "请（¥%s）" % Sim.money(Sim.HIRE_COST), func():
 			sim.hire_manager(who)
 			_did()).disabled = sim.live_cash() < Sim.HIRE_COST
+
+
+## 全公司员工总数决定需要几位店长
+func _shortage_note(parent: Node) -> void:
+	var people := sim.total_staff()
+	var need := Sim.managers_needed(people)
+	var have := sim.managers_hired()
+	if need == 0:
+		_label(parent, "全公司 %d 名员工，这个规模不用请店长，你一个人管得过来。" % people, 16, C.MUTED, false, true)
+	elif need <= have:
+		_label(parent, "全公司 %d 名员工，需要 %d 位店长，现有 %d 位，够用。" % [people, need, have], 16, C.MUTED, false, true)
+	else:
+		_label(parent, "全公司 %d 名员工，需要 %d 位店长，现有 %d 位，还差 %d 位。不够的话新店开不了门。" % [people, need, have, need - have], 17, C.RED, false, true)
 
 
 ## 几个选项选一个，当前的是黄色
@@ -1823,7 +1842,8 @@ func _tab_company(v: Node, w: Node) -> void:
 	w.add_child(HSeparator.new())
 	_label(w, "开分店", 20, C.AMBER, true)
 	_button(w, "再租一栋楼", _start_expand, true)
-	_label(w, "没有店长的店，你只能亲自管一家；廉价小店由守店的夫妻自己管，不算。同一个区域开得越多，每家分到的客人越少。所有自己的店共用一个钱包，一家亏钱会拖累全部。", 16, C.MUTED, false, true)
+	_shortage_note(w)
+	_label(w, "分档：0–8 人不用店长，9–18 人 1 位，19–32 人 2 位，33–50 人 3 位，51–72 人 4 位，73–94 人 5 位，之后每多 22 人加 1 位。廉价小店由守店的夫妻自己管，不算。同一个区域开得越多，每家分到的客人越少；所有自己的店共用一个钱包，一家亏钱会拖累全部。", 16, C.MUTED, false, true)
 	w.add_child(HSeparator.new())
 	_label(w, "替业主管酒店", 20, C.AMBER, true)
 	_label(w, "经营满半年，平均评分到 3.8，就会有业主找上门，弹出卡片。钱由业主出，你只拿管理费，最多 %d 家。" % Sim.MANAGED_MAX, 16, C.MUTED, false, true)

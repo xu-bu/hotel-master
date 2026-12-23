@@ -1404,6 +1404,39 @@ func _add_staff(h: Dictionary, role: String, n: int) -> void:
 
 const MGR_NAMES := ["周店长", "林店长", "陈店长", "沈店长", "徐店长", "何店长", "金店长", "蒋店长", "吴店长", "郑店长", "冯店长", "许店长", "潘店长", "董店长"]
 
+## 全公司员工总数 → 需要几位店长。老板先自己管，人多了才需要店长分担。
+## 档位越往后越宽：有分工体系以后，一位店长能覆盖更多员工。
+const MGR_TIERS := [[8, 0], [18, 1], [32, 2], [50, 3], [72, 4]]
+
+
+static func managers_needed(people: int) -> int:
+	for tier in MGR_TIERS:
+		if people <= int(tier[0]):
+			return int(tier[1])
+	return 4 + int(ceil(float(people - 72) / 22.0))
+
+
+## 自己所有店的总员工数（在岗）；extra_crew 用于签约前预估新员工
+func total_staff(extra_crew := {}) -> int:
+	var n := int(extra_crew.get("desk", 0)) + int(extra_crew.get("cleaners", 0)) + int(extra_crew.get("tech", 0))
+	for h in mine():
+		n += staff("desk", h) + staff("cleaners", h) + staff("tech", h)
+	return n
+
+
+## 已经到岗的店长人数；extra_mgr 用于签约前预估
+func managers_hired(extra_mgr := false) -> int:
+	var n := 1 if extra_mgr else 0
+	for h in mine():
+		if not h.mgr.is_empty():
+			n += 1
+	return n
+
+
+func manager_shortage(extra_crew := {}, extra_mgr := false) -> int:
+	return maxi(0, managers_needed(total_staff(extra_crew)) - managers_hired(extra_mgr))
+
+
 ## 这一周来应聘的三位店长。price 是定价水平，care 是管人和维护的水平，都在 0 到 1 之间；wage 是每月成本
 func candidates() -> Array:
 	var busy: Array = []  # 已经在你店里的人不会再来应聘
@@ -1434,7 +1467,7 @@ func hire_manager(who: Dictionary, h := player()) -> bool:
 	return true
 
 
-## 辞退店长。老板已经在管别的店的话，这家店要停业
+## 辞退店长。总员工数超过老板自己管得过来的规模时，这家店要停业
 func fire_manager(h := player()) -> void:
 	_pay(h, FIRE_COST)
 	_note(_tag(h) + "辞退%s" % h.mgr.name)
@@ -1681,8 +1714,11 @@ func open_blocker(h := player()) -> String:
 		return "正在装修，完工才能开业" if int(h.reno) > 0 else "空楼要先装修才能开业"
 	if not has_min_staff(h):
 		return "开业至少要前台 %d 人、客房 %d 人" % [min_desk(h), min_cleaners(h)]
-	if needs_manager(h) and h.mgr.is_empty() and not self_run(h).is_empty():
-		return "你只能亲自管一家店，先给这家或%s店请店长" % place(self_run(h))
+	if needs_manager(h) and h.mgr.is_empty():
+		var short := manager_shortage()
+		if short > 0:
+			var people := total_staff()
+			return "全公司 %d 名员工需要 %d 位店长，现有 %d 位，还差 %d 位" % [people, managers_needed(people), managers_hired(), short]
 	return ""
 
 
@@ -1694,14 +1730,6 @@ static func fixed_week(h: Dictionary) -> int:
 ## 廉价的小店由守店的夫妻自己管，不用店长
 static func needs_manager(h: Dictionary) -> bool:
 	return not LOTS[h.lot].has("need")
-
-
-## 除了 h 以外，正由老板亲自管的那家店
-func self_run(h: Dictionary) -> Dictionary:
-	for o in mine():
-		if int(o.id) != int(h.id) and o.open and o.mgr.is_empty() and needs_manager(o):
-			return o
-	return {}
 
 
 ## 开业。人手没达到最少配置就开不了，返回 false，界面上按钮是灰的。

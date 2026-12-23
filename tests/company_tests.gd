@@ -52,7 +52,7 @@ func crew(sim, lot: int, mgr := true) -> Dictionary:
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_managers, _gear, _managed, _mood], [_renovation, _stars, _fame, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood], [_renovation, _stars, _fame, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -79,13 +79,10 @@ func _companies() -> void:
 	var cost: int = a.deposit(lot) + a.opening_cost(lot) + Sim.takeover_fee(lot) + 4 * Sim.HIRE_COST
 	check(a.expand(6, c) and int(a.s.co.cash) == 900000 - cost, "租第二家扣了押金、开业费、转让费和招聘费（免第一个月租金）")
 	check(a.mine().size() == 2 and int(a.player().lot) == 6, "租完自动切到新店")
-	check(not a.open_hotel() and "请店长" in a.open_blocker(), "没有店长，第二家开不了门：%s" % a.open_blocker())
-	check(a.hire_manager(a.candidates()[0]) and not a.hire_manager(a.candidates()[1]), "可以请一位店长，不能请两位")
+	check(a.total_staff() == 7 and a.open_hotel(), "7 名员工不用店长，第二家也能开门：%s" % a.open_blocker())
 	run(a, 12)
 	var one: Dictionary = a.own()[0]
 	var two: Dictionary = a.own()[1]
-	check(two.open and not two.mgr.is_empty(), "店长到岗后自己开了门")
-	check(a.candidates().size() == 3 and not a.candidates().any(func(x): return x.name == two.mgr.name), "已经请来的店长不会再来应聘")
 	check(one.hist[-1].occ > 0.4 and two.hist[-1].occ > 0.4, "两家都有客人：%d%% 和 %d%%" % [one.hist[-1].occ * 100, two.hist[-1].occ * 100])
 	var rec: Dictionary = a.s.history[-1]
 	check(absf(rec.op - one.hist[-1].op - two.hist[-1].op) < 0.01 and absf(rec.revenue - one.hist[-1].revenue - two.hist[-1].revenue) < 0.01, "公司周报等于两家店相加")
@@ -95,9 +92,7 @@ func _companies() -> void:
 	for i in 8:
 		gap += (one.hist[-1 - i].occ - alone.own()[0].hist[-1 - i].occ) / 8.0
 	check(absf(gap) < 0.12, "开第二家店，第一家的入住率只差 %d 个百分点" % int(round(gap * 100)))
-	check(a.open_blocker(one) == "", "第一家还是老板自己管")
-	a.fire_manager(two)
-	check(not two.open, "辞退店长后，第二家停业")
+	check(a.open_blocker(one) == "", "第一家照常营业")
 
 	var worth: float = a.sale_value()
 	var got: float = a.transfer_value(two)
@@ -315,6 +310,25 @@ func _signed_empty(game_seed: int):
 	return g
 
 
+func _manager_tiers() -> void:
+	print("— 店长分档")
+	for pair in [[0, 0], [8, 0], [9, 1], [18, 1], [19, 2], [32, 2], [33, 3], [50, 3], [51, 4], [72, 4], [73, 5], [94, 5], [95, 6], [116, 6]]:
+		check(Sim.managers_needed(int(pair[0])) == int(pair[1]), "%d 人需要 %d 位店长" % [int(pair[0]), int(pair[1])])
+	var a = start(5, 0, 900000)
+	run(a, 13)  # 大楼要有经营记录才租得到
+	a.s.co.cash = 900000
+	check(a.expand(6, {"desk": 1, "cleaners": 3}) and a.open_hotel(), "3+4=7 人，两家店都不用店长")
+	check(a.expand(1, {"desk": 1, "cleaners": 1}) and not a.open_hotel() and "店长" in a.open_blocker(), "9 人需要 1 位店长，第三家开不了门：%s" % a.open_blocker())
+	check(a.hire_manager(a.candidates()[0]) and not a.hire_manager(a.candidates()[1]), "可以请一位店长，不能请两位")
+	run(a, 12)
+	var three: Dictionary = a.own()[2]
+	check(three.open and not three.mgr.is_empty(), "店长到岗后自己开了门")
+	check(a.candidates().size() == 3 and not a.candidates().any(func(x): return x.name == three.mgr.name), "已经请来的店长不会再来应聘")
+	a.own()[1].policy.cleaners = 3  # 保证总员工数仍超过 8 人
+	a.fire_manager(three)
+	check(not three.open, "辞退店长后，第三家停业")
+
+
 func _managers() -> void:
 	print("— 店长")
 	var a = start(6, 0, 900000)
@@ -526,9 +540,12 @@ func _stars() -> void:
 	a.set_pay(3)
 	for k in ["meal", "dorm", "leave", "party"]:
 		a.toggle_perk(k)
+	h.mgr = {"name": "测试店长", "price": 1.0, "care": 1.0, "wage": 8000}  # 11 名员工按分档需要 1 位店长
+	h.policy.auto = false
 	a.open_hotel()
 	check(a.star_blocker(h, 3).contains("满一年") and not a.apply_star(3), "没满一年不能申请")
 	for w in 53:
+		h.policy.cleaners = Sim.min_cleaners(h) + 2
 		h.policy.weekday = int(a.fair_price(h) * 0.95)
 		h.policy.weekend = h.policy.weekday
 		h.wear = minf(h.wear, 20.0)
