@@ -4,12 +4,16 @@
 生成老化图：python3 art/style_photos.py old 风格 [种子]    先检查新图，老化图是从新图改出来的
 看设施的提示词：python3 art/style_photos.py showfac [风格]
 生成设施的图：python3 art/style_photos.py fac 风格 [种子]    五种设施，简装和奢华各一张；顶奢和度假村只有奢华的，招待所不出图
+看大堂的提示词：python3 art/style_photos.py showlobby [风格]
+生成大堂的图：python3 art/style_photos.py lobby 风格 [种子]    破旧店的前台，风格写 wutongli7
+设施和大堂都拿这种风格的房间或外观照片当参考图，要先有那两张
 已有的图会跳过。旧房间先存成 room_old_raw.png，再用 art/fade.py 和新图叠成 room_old.png。
 """
 import pathlib
 import struct
 import subprocess
 import sys
+import tempfile
 
 HERE = pathlib.Path(__file__).parent
 END = "shot on 35mm, realistic, high detail, neutral color grading."
@@ -119,13 +123,32 @@ FAC = {
     "gym_luxe": "A large and expensive hotel gym: a row of high-end treadmills, cable machines, a full free-weight area, a stretching zone with mats, tall mirrors, plenty of space.",
     "laundry_basic": "A tiny, simple self-service guest laundry room in a hotel: one white front-loading washing machine, a small counter, one laundry basket.",
     "laundry_luxe": "A spacious and expensive guest laundry lounge in a hotel: three large steel front-loading washers and dryers in a row, a folding counter, an ironing table, comfortable seats.",
-    "pool_basic": "A small, simple outdoor swimming pool of an inexpensive hotel in summer: a plain rectangular pool with blue tiles, a narrow paved deck, a few plain loungers and umbrellas, one tall lifeguard chair, low hotel wall behind it.",
+    "pool_basic": "A small, simple outdoor swimming pool of an inexpensive hotel in summer: a plain rectangular pool with blue tiles, a narrow paved deck, a few plain loungers and umbrellas, one tall lifeguard chair.",
     "pool_luxe": "A large and expensive indoor heated swimming pool of a hotel: long still pool, underwater lights, a row of cushioned loungers with folded towels, high ceiling, tall windows.",
     "breakfast_basic": "A small, simple hotel breakfast room: one short buffet counter with steamed buns, porridge, boiled eggs, fruit and a coffee machine, a few small tables and chairs.",
     "breakfast_luxe": "A large and expensive hotel breakfast restaurant: a long buffet island with an open cooking station, fresh fruit, pastries, cold and hot dishes, elegant tables set with white tableware.",
     "lounge_basic": "A small, simple hotel executive lounge: several armchairs with side tables, a counter with a coffee machine, cups and small cakes, quiet and tidy.",
     "lounge_luxe": "A large and expensive hotel executive lounge: deep sofas and armchairs, a bar with bottles without labels and glasses, tiered trays of canapes, a private check-in desk, soft evening light.",
 }
+# 大堂：每种风格一张，越贵越大。破旧和廉价的店没有大堂，只有一个前台；破旧的键是 wutongli7
+LOBBY = {
+    "wutongli7": "The very shabby front desk of a rundown cheap guesthouse: a small old chipped wooden counter just inside the door, an old computer monitor and a telephone on it, a row of keys on hooks behind it, one worn plastic chair, yellowed walls with peeling paint, cracked old floor tiles, a bare fluorescent tube, thermos flasks in the corner. Cramped and dim, worn out but still in use.",
+    "hostel": "The tiny front desk area of a very cheap old-fashioned guesthouse: a small simple wooden counter with a telephone, keys on hooks behind it, two plain wooden chairs, a thermos flask, white walls with a pale green painted lower half, old-style patterned floor tiles, a plain ceiling light.",
+    "clean": "The small lobby of a newly renovated simple hotel, freshly painted and spotless: facing a long chest-high smooth white reception counter in the middle of the picture, with a computer monitor and a small brass bell on it and a plain white wall behind it, two light wood armchairs and a small table in front, clean bare white walls, a few green plants, pale new floor, bright daylight from a window on the left covered by a white sheer curtain.",
+    "loft": "The small lobby of an inexpensive industrial-style hotel: a reception counter of raw concrete and black steel, an old brown leather sofa, exposed red brick, black pipe shelves, simple hanging bulbs.",
+    "nordic": "The lobby of a midscale hotel: a pale wood reception counter, a soft grey sofa and two light wood armchairs on a plain rug, white walls, simple pendant lamps, soft daylight.",
+    "business": "The lobby of a midscale business hotel: a long reception counter in dark wood veneer and grey stone, a seating group with grey armchairs, a stone tile floor, layered lighting, large clean windows.",
+    "wood": "The lobby of a calm Japanese-inspired midscale hotel: a low reception counter of natural oak slats, two linen armchairs with a small oak table, paper-style lamps, a small planter with moss, warm soft light.",
+    "luxe": "The spacious lobby of an upscale hotel: a marble reception desk with thin brass trim, velvet sofas and armchairs, a large designer chandelier, a big mirror, pale marble floor, indirect warm light.",
+    "chinese": "The spacious lobby of an upscale contemporary Chinese hotel: a dark wood reception desk in front of a large ink-wash mountain landscape, dark wood lattice screens, a tea table with armchairs, pale stone floor, brass details, indirect light.",
+    "designer": "The spacious lobby of an upscale designer boutique hotel: a sculptural curved white plaster reception desk, one bold terracotta-coloured wall, iconic sculptural armchairs, a large abstract artwork, terrazzo floor, unusual handmade lamps.",
+    "grand": "The vast double-height lobby of an ultra-luxury hotel: book-matched dark marble walls, a long polished stone reception desk, a huge chandelier, an abstract bronze sculpture, large flower arrangement, deep sofas, flawless finishes.",
+    "heritage": "The vast lobby of an ultra-luxury classical Chinese hotel: carved dark timber columns and ceiling, a carved wooden reception desk, silk wall panels, antique-style armchairs, large blue-and-white ceramic vases, warm silk lanterns without any marks.",
+    "lakeside": "The wide open lobby pavilion of a lakeside resort: a pale timber roof, a natural stone reception desk, linen sofas, full-height glass open to a calm lake, soft morning light.",
+    "garden": "The wide lobby of a resort in a classical Jiangnan garden: white walls and dark timber, a dark wood reception desk, armchairs around a tea table, a round moon gate opening to a courtyard with bamboo, scholar rocks and a pond.",
+}
+LOBBY_ROOM = "{what} In a Chinese building. No signs, no writing, nobody there. Interior and real estate photography, " + END
+POOL_OUT = "Eye-level photo, standing on the paved deck. The whole pool is in view, a single rectangle of clear blue water with dry paving on all four sides, and no other water anywhere. {what} The back wall of the hotel beside the pool: {front} In a Chinese city. No signs, no writing, nobody there. Real estate photography, " + END
 FAC_ROOM = "{what} In a Chinese building, decorated in the style of the hotel: {look}. Clean, freshly finished, nobody there. Interior and real estate photography, " + END
 
 
@@ -157,23 +180,47 @@ def make(kind, key, seed="1"):
 
 def fac_prompts(key):
     only_luxe = key in ["grand", "heritage", "lakeside", "garden"]
-    return {k: FAC_ROOM.format(what=v, look=FAC_LOOK[key]) for k, v in FAC.items() if not only_luxe or k.endswith("_luxe")}
+    out = {k: FAC_ROOM.format(what=v, look=FAC_LOOK[key]) for k, v in FAC.items() if not only_luxe or k.endswith("_luxe")}
+    if "pool_basic" in out:
+        out["pool_basic"] = POOL_OUT.format(what=FAC["pool_basic"], front=STYLES[key][1].replace("a sliding wood and glass door, ", ""))  # 日式原木的玻璃门会被画成泳池的一面墙
+    return out
 
 
-def make_fac(key, seed="1", *only):
+def like(key, name):
+    """设施和大堂要看得出是同一家店，所以从这家店自己的照片改出来，不凭空画。返回（参考图，强度），强度越大越像参考图。
+    0.25 会留下窗户和灯的位置，适合小房间；0.15 只留颜色和材质，适合大空间。
+    室外泳池不能照着照片改（泳池会画到屋顶上），所以把外观糊成色块，只留颜色，墙面写在提示词里"""
+    home = HERE.parent / "assets/photos/wutongli7" if key == "wutongli7" else HERE / "styles" / key
+    if name == "pool_basic":
+        soft = pathlib.Path(tempfile.gettempdir()) / f"{key}_soft.png"
+        subprocess.run(["sips", "-z", "6", "8", str(home / "exterior.png"), "--out", str(soft)], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["sips", "-z", "768", "1024", str(soft)], check=True, stdout=subprocess.DEVNULL)
+        return soft, "0.15"
+    if [key, name] in [["nordic", "gym_basic"], ["nordic", "laundry_basic"], ["clean", "lobby"]]:  # 0.25 会把客房的床和旧家具也留下来
+        return home / "room.png", "0.15"
+    return home / "room.png", "0.25" if name.endswith("_basic") or key in ["wutongli7", "hostel", "clean", "loft", "nordic"] and name == "lobby" else "0.15"
+
+
+def make_like(key, texts, seed="1", *only):
     out = HERE / "styles" / key
     out.mkdir(parents=True, exist_ok=True)
-    for name, text in fac_prompts(key).items():
+    for name, text in texts.items():
         to = out / f"{name}.png"
         if to.exists() or (only and name not in only):
             continue
-        subprocess.run(["mflux-generate-krea2", "-m", "krea-2", "-q", "8", "--seed", seed, "--width", "1024", "--height", "768", "--output", str(to), "--prompt", text], check=True)
+        ref, strength = like(key, name)
+        subprocess.run(["mflux-generate-krea2", "-m", "krea-2", "-q", "8", "--seed", seed, "--width", "1024", "--height", "768", "--image-path", str(ref), "--image-strength", strength, "--output", str(to), "--prompt", text], check=True)
         strip(to)
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "fac":
-        make_fac(*sys.argv[2:])
+        make_like(sys.argv[2], fac_prompts(sys.argv[2]), *sys.argv[3:])
+    elif sys.argv[1] == "lobby":
+        make_like(sys.argv[2], {"lobby": LOBBY_ROOM.format(what=LOBBY[sys.argv[2]])}, *sys.argv[3:])
+    elif sys.argv[1] == "showlobby":
+        for k in sys.argv[2:] or LOBBY:
+            print(f"[{k} / lobby]\n{LOBBY_ROOM.format(what=LOBBY[k])}\n")
     elif sys.argv[1] == "showfac":
         for k in sys.argv[2:] or FAC_LOOK:
             for name, text in fac_prompts(k).items():

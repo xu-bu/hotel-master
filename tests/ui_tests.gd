@@ -538,7 +538,7 @@ func _test_home() -> void:
 	await tap_text("关闭")
 	check(ui.mode == "hotel" and ui.overlay == null, "关掉以后还在酒店画面")
 	await tap(f.buttons().filter(func(b): return b.has_meta("photos"))[0])
-	check(ui.gallery != null and h.sign in f.look() and "外观（1/2）" in f.look(), "点主页的酒店图片，进入看照片的界面")
+	check(ui.gallery != null and h.sign in f.look() and "外观（1/%d）" % ui.gallery.pages.size() in f.look(), "点主页的酒店图片，进入看照片的界面")
 	await tap_text("关闭")
 	check(ui.mode == "hotel" and ui.overlay == null, "关掉照片，回到主页")
 	ui.sim.s.co.cash += 100000
@@ -726,7 +726,9 @@ func _test_facilities() -> void:
 	check("健身房  奢华" in f.look() and "每周开销" in f.look(), "修好后写明是哪一种、每周花多少")
 	var has: bool = ResourceLoader.exists("res://assets/photos/clean/gym_luxe.png")
 	await tap_text("看照片")
-	check(ui.gallery.pages.size() == (3 if has else 2) and (not has or ui.gallery.pages[2].kind == "gym_luxe"), "修好的设施能在照片里翻到")
+	var kinds: Array = ui.gallery.pages.map(func(x): return x.kind)
+	check(kinds[0] == "exterior" and "room" in kinds and ("gym_luxe" == kinds[-1]) == has, "修好的设施能在照片里翻到")
+	check(("lobby" == kinds[1]) == ResourceLoader.exists("res://assets/photos/clean/lobby.png"), "有大堂照片的话，排在外观后面")
 	await tap_text("关闭")
 	await tap(f.fac("健身房"))
 	await tap_text("关掉现在的健身房")
@@ -744,6 +746,9 @@ func _test_photos() -> void:
 	for lot in Sim.LOTS:
 		check(Photos.missing_char(lot.name) == "", "招牌字体能写“%s”" % lot.name, true)
 	check(Photos.missing_char("云栖 小筑 A1") == "" and Photos.missing_char("好😀店") == "😀", "起名时能查出招牌写不出的字")
+	for x in [["", "前台"], ["hostel_old", "前台"], ["clean", "大堂"], ["grand_old", "大堂"]]:
+		var names: Array = Photos.pages(x[0], {}).filter(func(p): return p[0] == "lobby")
+		check(names.is_empty() or names[0][1] == x[1], "“%s”的那张叫%s" % [x[0], x[1]], true)
 	check(Photos.sign_lines("梧桐里 7 号", Vector2(600, 450)) == ["梧桐里", "7号"] and Photos.sign_lines("云栖小筑", Vector2(1400, 450)) == ["云栖小筑"], "方招牌写两行，宽招牌写一行")
 	for look in Photos.LOOKS:
 		var shot: Dictionary = Photos.LOOKS[look]
@@ -758,8 +763,9 @@ func _test_photos() -> void:
 	await open("", "选楼")
 	await tap_text("看照片")
 	var pics: Array = ui.overlay.find_children("*", "Control", true, false).filter(func(x): return x is PhotoView)
-	check(pics.size() == 2 and pics[0].shown != null and pics[0].size.x >= ui.size.x - 2 and pics[0].size.y >= ui.size.y - 2, "点看照片，铺满全屏显示外观")
-	check("外观（1/2）" in f.look(), "全屏照片写明当前是哪一张")
+	var last := pics.size() - 1
+	check(pics.size() == ui.Photos.pages("", {}).size() and pics[0].shown != null and pics[0].size.x >= ui.size.x - 2 and pics[0].size.y >= ui.size.y - 2, "点看照片，铺满全屏显示外观")
+	check("外观（1/%d）" % pics.size() in f.look(), "全屏照片写明当前是哪一张")
 	check(f.find("‹ 上一张").disabled and not f.find("下一张 ›").disabled, "第一张不能再往前翻")
 	var mid := Vector2(ui.size.x * 0.75, ui.size.y * 0.5)
 	f._touch(mid, true)
@@ -777,10 +783,11 @@ func _test_photos() -> void:
 	var half: float = g.at
 	await ui.get_tree().create_timer(0.5).timeout
 	check(half < 1.0 and g.at == 1.0 and g.pages[1].shown != null, "甩一下，慢慢滑到下一张（松手时在 %.2f）" % half)
-	check(_kind() == "room" and "房间（2/2）" in f.look(), "左滑看到房间照片")
+	check(_kind() == ("room" if last == 1 else "lobby") and "（2/%d）" % pics.size() in f.look(), "左滑看到第二张照片")
 	await f.swipe(Vector2(ui.size.x * 0.25, ui.size.y * 0.5), Vector2(400, 0))
-	check(_kind() == "exterior" and "外观（1/2）" in f.look(), "右滑回到外观照片")
-	await tap_text("下一张 ›")
+	check(_kind() == "exterior" and "外观（1/%d）" % (last + 1) in f.look(), "右滑回到外观照片")
+	for i in last:
+		await tap_text("下一张 ›")
 	check(_kind() == "room" and f.find("下一张 ›").disabled, "下一张按钮也能切换，最后一张不能再往后翻")
 	await tap_text("关闭")
 	check(ui.overlay == null and f.find("下一步") != null, "大图能关上")

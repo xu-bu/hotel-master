@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 for k in "$@"; do
 	mkdir -p "assets/photos/$k"
-	for n in exterior room exterior_old room_old gym_basic gym_luxe laundry_basic laundry_luxe pool_basic pool_luxe breakfast_basic breakfast_luxe lounge_basic lounge_luxe; do
+	for n in exterior room lobby exterior_old room_old lobby_old gym_basic gym_luxe laundry_basic laundry_luxe pool_basic pool_luxe breakfast_basic breakfast_luxe lounge_basic lounge_luxe; do
 		if [ -f "art/styles/$k/$n.png" ]; then cp "art/styles/$k/$n.png" "assets/photos/$k/"; fi
 	done
 done

@@ -570,7 +570,7 @@ func _show_photos(look: String, title: String, sign: String, h: Dictionary) -> v
 	overlay.mouse_filter = MOUSE_FILTER_STOP
 	add_child(overlay)
 	gallery_title = title
-	var list := [["exterior", "外观"], ["room", "房间"]] + Photos.fac_pages(h)
+	var list := Photos.pages(look, h)
 	gallery_names = list.map(func(x): return x[1])
 	gallery = Gallery.new()
 	gallery.set_anchors_and_offsets_preset(PRESET_FULL_RECT)

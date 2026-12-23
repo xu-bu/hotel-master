@@ -89,6 +89,20 @@ static func fac_file(look: String, kind: String) -> String:
 	return "%s/%s.png" % [look.trim_suffix("_old"), kind]
 
 
+## 大堂的照片。破旧的店共用一张；有老化后的就换老化后的，没有就还用新的
+static func lobby_file(look: String) -> String:
+	if look == "":
+		return "wutongli7/lobby.png"
+	var old := look.trim_suffix("_old") + "/lobby_old.png"
+	return old if look.ends_with("_old") and ResourceLoader.exists(DIR + old) else look.trim_suffix("_old") + "/lobby.png"
+
+
+## 看照片时翻的顺序：外观、大堂、房间、修好的设施。破旧和廉价的店没有大堂，只有个前台；还没有照片的不列
+static func pages(look: String, h: Dictionary) -> Array:
+	var lobby := [["lobby", "前台" if look.trim_suffix("_old") in ["", "hostel"] else "大堂"]] if ResourceLoader.exists(DIR + lobby_file(look)) else []
+	return [["exterior", "外观"]] + lobby + [["room", "房间"]] + fac_pages(h)
+
+
 ## 这家店已经修好的设施，有照片的：[[kind, 名字], …]
 static func fac_pages(h: Dictionary) -> Array:
 	var out := []
@@ -104,7 +118,7 @@ static func fac_pages(h: Dictionary) -> Array:
 ## 照片还没载入、招牌还没写好时返回 null，过几帧就有
 func picture(look: String, kind: String, title: String) -> Texture2D:
 	if kind != "exterior":
-		return _fetch(DIR + (LOOKS[look].room if kind == "room" else fac_file(look, kind)))
+		return _fetch(DIR + (LOOKS[look].room if kind == "room" else lobby_file(look) if kind == "lobby" else fac_file(look, kind)))
 	var key := look + "/" + title
 	if not signed.has(key):
 		signed[key] = null

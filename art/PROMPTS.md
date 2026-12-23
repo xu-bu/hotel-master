@@ -90,4 +90,15 @@ Interior of a tiny, cheap guesthouse room in an old Chinese building, about 12 s
 
 - 五种设施：健身房 `gym`、洗衣房 `laundry`、泳池 `pool`、自助早餐 `breakfast`、行政酒廊 `lounge`。`basic` 是简装，`luxe` 是奢华。
 - 提示词：`python3 art/style_photos.py showfac [风格]`；生成：`python3 art/style_photos.py fac <风格>`。种子都是 1，模型和尺寸同上。
+- **照着这种风格自己的照片生成**（用户要求，2026-12-23）：把房间照片当参考图，和酒店看得出是同一家。强度 0.25 会留下窗户和灯的位置，用在小房间；0.15 只留颜色和材质，用在大空间。北欧简约的健身房、洗衣房和清新简约的大堂用 0.25 会把客房的床和旧家具也画进来，改成 0.15。
+- 室外泳池不能照着外观改（泳池会画到屋顶上），所以把外观糊成色块当参考，墙面写进提示词。日式原木的提示词去掉了玻璃门（会被画成泳池的一面墙），种子用 2。
+- 例外：清新简约的 `gym_basic`、`gym_luxe`、`laundry_basic`、`laundry_luxe` 是改方法之前纯文字生成的，用户说继续用。
 - 共 100 张：简装、中档、高档的 8 种风格各 10 张；顶奢和度假村的 4 种只做奢华，各 5 张。招待所不能装设施，不做。
+- 手工改过：新中式 `gym_luxe` 抹掉画上的假字，清新简约 `gym_basic` 抹掉跑步机上的假字（`art/clean_text.py --ink`）。其他器材上还有很小的假商标，没有动。
+
+## 大堂和前台 `assets/photos/<风格>/lobby.png`
+
+- 每种风格一张，共 13 张，破旧店另有一张 `assets/photos/wutongli7/lobby.png`。破旧和廉价（招待所）的叫“前台”，简装以上叫“大堂”。
+- 提示词：`python3 art/style_photos.py showlobby [风格]`；生成：`python3 art/style_photos.py lobby <风格>`，方法和种子同上。
+- 没有老化的图，酒店旧了也用这张。以后做了 `lobby_old.png`，游戏会自动换。
+- 手工改过：新中式抹掉画上的假字，江南园林抹掉挂轴上的假字。
