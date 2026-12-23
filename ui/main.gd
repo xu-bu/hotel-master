@@ -49,6 +49,13 @@ var crew := {}  # 签约前选的员工。空的表示还在选楼
 var build := {}  # 空楼签约前选的店名和风格：sign, style。空的表示还在选楼
 var screen: MarginContainer
 var overlay: Control
+var gallery_pic: Control
+var gallery_kinds := []
+var gallery_index := 0
+var gallery_title := ""
+var gallery_info: Label
+var gallery_drag := false
+var gallery_dx := 0.0
 var bold: Font
 var updater := UpdateCheck.new()
 var photos := Photos.new()
@@ -261,6 +268,8 @@ func close_overlay() -> void:
 	if overlay != null:
 		overlay.queue_free()
 		overlay = null
+	gallery_pic = null
+	gallery_drag = false
 
 
 func _modal(width := 640) -> VBoxContainer:
@@ -488,7 +497,7 @@ func show_city() -> void:
 ## 照片缩略图，点开看大图。look 是样子，title 是大图的标题，sign 是招牌上的店名
 func _photo_button(parent: Node, look: String, title: String, sign: String, h := {}) -> void:
 	var b := _button(parent, "看照片", func(): _show_photos(look, title, sign, h))
-	b.custom_minimum_size.y = 100
+	b.custom_minimum_size.y = 150
 	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	b.add_theme_font_size_override("font_size", 17)
 	b.add_theme_constant_override("outline_size", 8)
@@ -511,19 +520,97 @@ func _photo(parent: Node, look: String, kind: String, sign: String) -> Control:
 	return pic
 
 
-## h 是自己的店；还没签约时是空的
+## 全屏看照片，左右滑切换外观和房间。h 是自己的店；还没签约时是空的
 func _show_photos(look: String, title: String, sign: String, h: Dictionary) -> void:
-	var v := _modal(1200)
-	_label(v, title, 28, C.TEXT, true)
-	var r := _row(v)
-	for x in [["exterior", "外观"], ["room", "房间"]]:
-		var c := _col(r)
-		c.size_flags_horizontal = SIZE_EXPAND_FILL
-		_photo(c, look, x[0], sign).custom_minimum_size = Vector2(566, 424)
-		_label(c, x[1], 18, C.MUTED)
-	if not h.is_empty() and look != "":
-		_label(v, "用旧了。翻修后会换成新照片。" if Photos.is_old(h) else "刚装修不久。房间状态低于 %d 后，照片会变旧。" % int(Photos.AGED), 17, C.MUTED)
-	_button(v, "关闭", close_overlay, true)
+	close_overlay()
+	overlay = Control.new()
+	overlay.set_anchors_preset(PRESET_FULL_RECT)
+	overlay.mouse_filter = MOUSE_FILTER_STOP
+	add_child(overlay)
+	gallery_title = title
+	gallery_kinds = [["exterior", "外观"], ["room", "房间"]]
+	gallery_index = 0
+	var pic := _photo(overlay, look, "exterior", sign)
+	pic.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	gallery_pic = pic
+
+	var top := ColorRect.new()
+	top.color = Color(0.03, 0.05, 0.09, 0.72)
+	top.set_anchors_preset(PRESET_TOP_WIDE)
+	top.offset_bottom = 88
+	top.mouse_filter = MOUSE_FILTER_IGNORE
+	overlay.add_child(top)
+	var bar := _row(top)
+	bar.set_anchors_preset(PRESET_TOP_WIDE)
+	bar.offset_left = 16
+	bar.offset_right = -16
+	bar.offset_top = 16
+	bar.offset_bottom = -16
+	gallery_info = _label(bar, "", 24, C.TEXT, true)
+	gallery_info.size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(bar, "关闭", close_overlay, true)
+
+	var bottom := ColorRect.new()
+	bottom.color = Color(0.03, 0.05, 0.09, 0.72)
+	bottom.set_anchors_preset(PRESET_BOTTOM_WIDE)
+	bottom.offset_top = -112
+	bottom.mouse_filter = MOUSE_FILTER_IGNORE
+	overlay.add_child(bottom)
+	var foot := _col(bottom)
+	foot.set_anchors_preset(PRESET_BOTTOM_WIDE)
+	foot.offset_left = 16
+	foot.offset_right = -16
+	foot.offset_top = -96
+	foot.offset_bottom = -12
+	var r := _row(foot)
+	_button(r, "‹ 上一张", func(): _gallery_step(-1))
+	var note := "用旧了。翻修后会换成新照片。" if (not h.is_empty() and look != "" and Photos.is_old(h)) else ("刚装修不久。房间状态低于 %d 后，照片会变旧。" % int(Photos.AGED) if not h.is_empty() and look != "" else "左右滑动切换外观和房间")
+	var l := _label(r, note, 17, C.MUTED, false, true)
+	l.size_flags_horizontal = SIZE_EXPAND_FILL
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_button(r, "下一张 ›", func(): _gallery_step(1))
+	_gallery_show()
+
+
+func _gallery_show() -> void:
+	if gallery_pic == null:
+		return
+	var x: Array = gallery_kinds[gallery_index]
+	gallery_pic.kind = x[0]
+	gallery_info.text = "%s　%s（%d/%d）" % [gallery_title, x[1], gallery_index + 1, gallery_kinds.size()]
+
+
+func _gallery_step(delta: int) -> void:
+	if gallery_pic == null or gallery_kinds.is_empty():
+		return
+	gallery_index = posmod(gallery_index + delta, gallery_kinds.size())
+	sfx.play_ui("click")
+	_gallery_show()
+
+
+func _input(event: InputEvent) -> void:
+	if gallery_pic == null:
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			gallery_drag = true
+			gallery_dx = 0.0
+		elif gallery_drag:
+			gallery_drag = false
+			if absf(gallery_dx) > 60.0:
+				_gallery_step(-1 if gallery_dx > 0 else 1)
+	elif event is InputEventScreenDrag and gallery_drag:
+		gallery_dx += event.relative.x
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			gallery_drag = true
+			gallery_dx = 0.0
+		elif gallery_drag:
+			gallery_drag = false
+			if absf(gallery_dx) > 60.0:
+				_gallery_step(-1 if gallery_dx > 0 else 1)
+	elif event is InputEventMouseMotion and gallery_drag:
+		gallery_dx += event.relative.x
 
 
 func _least_fit_out(lot: Dictionary) -> int:
