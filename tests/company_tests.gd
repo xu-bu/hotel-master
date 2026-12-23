@@ -3,7 +3,7 @@ extends SceneTree
 ## godot --headless --path . -s tests/company_tests.gd -- [第几份 0-2，不填就全跑]
 const Sim = preload("res://sim/sim.gd")
 const Chain = preload("res://tools/chain.gd")
-const QUIET := ["deal", "corp", "manage", "lease", "sale", "stay"]
+const QUIET := ["deal", "corp", "manage", "lease", "sale", "stay", "soft", "prepay", "feud"]
 var failed := 0
 
 
@@ -13,15 +13,32 @@ func check(ok: bool, what: String) -> void:
 		failed += 1
 
 
+## 把所有员工的某几项性格都设成 to，默认全是普通人，免得随机性格影响别的测试
+func traits(sim, to := {"serve": 0, "sue": 0, "grit": 0}) -> void:
+	for h in sim.mine():
+		sim._sync_team(h)
+		for role in h.team:
+			for p in h.team[role]:
+				p.merge(to, true)
+
+
+## 把店里每个人的心情都设成 v
+func set_mood(sim, h: Dictionary, v: float) -> void:
+	h.mood = v
+	for p in sim.people_of(h):
+		p.mood = v
+
+
 func start(game_seed: int, lot: int, cash := 0):
 	var sim = Sim.new()
 	sim.new_game(game_seed)
-	sim.choose_lot(lot, {"desk": 1, "cleaners": Sim.min_cleaners(Sim.LOTS[lot]) + 1})
+	sim.choose_lot(lot, {"desk": 1, "cleaners": Sim.min_cleaners(Sim.LOTS[lot]) + 1, "kiosk": true})
 	var h: Dictionary = sim.player()
 	sim.s.co.cash += Sim.takeover_fee(Sim.LOTS[lot])  # 这里测的是经营，转让费和空楼另外测
 	if h.bare:
 		h.bare = false
 		h.free_days = 0
+	traits(sim)
 	sim.open_hotel()
 	sim.s.co.cash += cash
 	return sim
@@ -45,14 +62,14 @@ func midday(sim) -> void:
 
 
 func crew(sim, lot: int, mgr := true) -> Dictionary:
-	var c := {"desk": 1, "cleaners": Sim.min_cleaners(Sim.LOTS[lot]) + 1}
+	var c := {"desk": 1, "cleaners": Sim.min_cleaners(Sim.LOTS[lot]) + 1, "kiosk": true}
 	if mgr:
 		c.mgr = sim.candidates()[0]
 	return c
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood, _wage_delay], [_renovation, _stars, _fame, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood, _wage_delay, _people, _bonds, _short_staff], [_renovation, _reopen, _stars, _fame, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -76,7 +93,7 @@ func _companies() -> void:
 	check(not a.expand(0) and not a.expand(int(a.rival().lot)), "接过的店、对手接走的店不能再接：%s" % a.expand_blocker(0))
 	var lot: Dictionary = Sim.LOTS[6]
 	var c := crew(a, 6, false)
-	var cost: int = a.deposit(lot) + a.opening_cost(lot) + Sim.takeover_fee(lot) + 4 * Sim.HIRE_COST
+	var cost: int = a.deposit(lot) + a.opening_cost(lot) + Sim.takeover_fee(lot) + 4 * Sim.HIRE_COST + Sim.KIOSK_COST
 	check(a.expand(6, c) and int(a.s.co.cash) == 900000 - cost, "租第二家扣了押金、开业费、转让费和招聘费（免第一个月租金）")
 	check(a.mine().size() == 2 and int(a.player().lot) == 6, "租完自动切到新店")
 	check(a.total_staff() == 7 and a.open_hotel(), "7 名员工不用店长，第二家也能开门：%s" % a.open_blocker())
@@ -162,6 +179,12 @@ func _two_kinds() -> void:
 	c.choose_lot(1, crew(c, 1, false))
 	var dec_h: Dictionary = c.player()
 	check(dec_h.reviews.size() == Sim.OLD_REVIEWS[1] and c.old_review_avg(Sim.LOTS[1]) > avg + 0.5, "装修过的店旧评价更多、分数更高：%d 条，平均 %.1f 分" % [dec_h.reviews.size(), c.old_review_avg(Sim.LOTS[1])])
+	check(a.outlook(Sim.LOTS[0]).high < a.outlook(Sim.site(12, true), "hostel").high and a.outlook(Sim.LOTS[0]).low > 0.0, "破旧店估算赚得比廉价店少")
+	var kept: Array = h.reviews
+	var pull: float = a._utility(h, "family", 150.0, false)
+	h.reviews = [[int(a.s.day), 100.0, 100]]
+	check(a.rating_gap(h) == 0.0 and a._utility(h, "family", 150.0, false) == pull, "破旧店没有期待分，全是 1 分也不影响客人来不来")
+	h.reviews = kept
 	h.cond = 50.0
 	a.s.co.cash = 9000000
 	check(a.renovate(h) and h.style == Sim.LOTS[4].get("style", ""), "接手的店可以翻新，风格不变")
@@ -212,14 +235,18 @@ func _many_here() -> void:
 	check(a.sell_blocker(one) == "" and a.transfer(one), "翻修后可以转让")
 	check("没有第二家" in a.expand_blocker(0, crew(a, 0)), "转让的店只能接一次：%s" % a.expand_blocker(0, crew(a, 0)))
 
-	check("半山" in Sim.style_blocker({"lot": 0}, "hostel") and Sim.style_blocker({"lot": 12}, "clean") != "" and Sim.style_blocker({"lot": 12}, "hostel") == "", "廉价档只能开在特殊地段，特殊地段只能开廉价档")
-	check(not a.expand(12, crew(a, 12, false), {"style": "clean", "sign": "测试"}) and not a.expand(12, crew(a, 12, false)), "风格不对或没选风格，不能签约")
+	check("半山" in Sim.style_blocker({"lot": 0}, "hostel") and Sim.style_blocker({"lot": 12}, "hostel") == "" and ["clean", "business", "designer", "grand"].all(func(k): return range(15).all(func(i): return Sim.style_blocker({"lot": i}, k) == "")), "廉价档只能开在特殊地段；简装到顶奢，任何地段都能装")
+	check(not a.expand(0, crew(a, 0, false), {"style": "hostel", "sign": "测试"}) and not a.expand(12, crew(a, 12, false)), "风格不对或没选风格，不能签约")
 	var boss = start(6, 0, 900000)
 	check(boss.expand(12, crew(boss, 12, false), {"style": "hostel", "sign": "平安"}), "没有店长也能开廉价小店")
 	var small: Dictionary = boss.player()
 	run(boss, 4)
 	check(boss.open_hotel(small) and boss.own().all(func(h): return h.open), "廉价小店和自己管的店同时开着")
 	check(boss.sell_blocker(small) == "", "廉价小店可以直接转让")
+	boss.s.co.cash = 9000000
+	check(Sim.lot_pull(small, "family") > 0.5 and boss.renovate(small, "clean"), "廉价小店可以升级成简装")
+	run(boss, 6)
+	check(small.style == "clean" and not Sim.cheap(small) and Sim.needs_manager(small) and Sim.lot_pull(small, "family") < 0.0 and Sim.fixed_week(small) > Sim.FIXED_WEEK, "升级后不再是廉价店：要店长，必须要住的客人不来了")
 	check(boss.rival().is_empty() or not Sim.LOTS[boss.rival().lot].has("need"), "对手不会开在特殊地段")
 	for g in 3:  # 启动资金就开得起，而且不亏
 		var s = Sim.new()
@@ -274,6 +301,16 @@ func _fame() -> void:
 		run(a, 1)
 		weeks += 1
 	check(not h.viral and weeks >= 4 and weeks <= 12 and is_equal_approx(a.cap_of(h), cap), "不再推广，%d 周后过气，上限回到 ¥%d" % [weeks, a.cap_of(h)])
+
+	# 差地段走红，按“好”地段算；一流地段不变；过气变回来
+	for id in [12, 0, 1]:
+		var p := {"lot": id, "viral": false, "grade": 4, "bare": false, "style": "luxe"}
+		var before := [Sim.place_of(p, "level"), Sim.place_of(p, "cap"), Sim.lot_pull(p, "business")]
+		p.viral = true
+		var after := [Sim.place_of(p, "level"), Sim.place_of(p, "cap"), Sim.lot_pull(p, "business")]
+		var better: bool = after[0] > before[0] and after[1] > before[1] and after[2] > before[2]
+		check(better if id != 1 else after == before, "%s走红：能卖的价 %.2f → %.2f" % [Sim.LOTS[id].area, before[0], after[0]])
+	check(absf(Sim.good_place("level") - 1.0267) < 0.001 and absf(Sim.good_place("cap") - 370.0) < 0.1, "“好”地段的平均水平")
 
 	# 同一局，只差有没有红：客人更多，差评更多，房间旧得更快
 	var out := []
@@ -338,16 +375,44 @@ func _manager_tiers() -> void:
 	var a = start(5, 0, 900000)
 	run(a, 13)  # 大楼要有经营记录才租得到
 	a.s.co.cash = 900000
-	check(a.expand(6, {"desk": 1, "cleaners": 3}) and a.open_hotel(), "3+4=7 人，两家店都不用店长")
-	check(a.expand(1, {"desk": 1, "cleaners": 1}) and not a.open_hotel() and "店长" in a.open_blocker(), "9 人需要 1 位店长，第三家开不了门：%s" % a.open_blocker())
+	check(a.expand(6, {"desk": 1, "cleaners": 3, "kiosk": true}) and a.open_hotel(), "3+4=7 人，两家店都不用店长")
+	check(a.expand(1, {"desk": 1, "cleaners": 1, "kiosk": true}) and a.open_hotel() and a.chaos_text() == "", "9 人只超出一点，没有店长也能开门，暂时没影响")
+	_chaos(a)
 	check(a.hire_manager(a.candidates()[0]) and not a.hire_manager(a.candidates()[1]), "可以请一位店长，不能请两位")
 	run(a, 12)
 	var three: Dictionary = a.own()[2]
-	check(three.open and not three.mgr.is_empty(), "店长到岗后自己开了门")
+	check(three.open and not three.mgr.is_empty() and a.chaos(three).is_empty(), "店长到岗，这家店不乱")
 	check(a.candidates().size() == 3 and not a.candidates().any(func(x): return x.name == three.mgr.name), "已经请来的店长不会再来应聘")
-	a.own()[1].policy.cleaners = 3  # 保证总员工数仍超过 8 人
 	a.fire_manager(three)
-	check(not three.open, "辞退店长后，第三家停业")
+	check(three.open, "辞退店长后，第三家照常营业")
+
+
+## 三档混乱和超过 100% 的惩罚。a 有三家店、9 名员工、没有店长
+func _chaos(a) -> void:
+	var h: Dictionary = a.own()[2]
+	var keep: Dictionary = a.s.duplicate(true)
+	traits(a)
+	var calm: float = a.mood_target(h)
+	for x in [[9, "", 0], [10, "管理不足", 6], [12, "管理混乱", 12], [16, "严重失控", 24]]:
+		a.own()[0].policy.cleaners += int(x[0]) - a.total_staff()
+		traits(a)
+		var t: String = a.chaos_text()
+		check(t.begins_with(x[1]) and (x[1] == "" or ("经营" in t and "店长" in t and not "%" in t)) and absf(calm - a.mood_target(h) - x[2]) < 0.01, "%d 人没有店长：%s" % [x[0], t if t != "" else "没影响"])
+	check(Sim.chaos_risk(a.chaos_level()) == 0.0 and not "罚款" in a.chaos_text(), "刚好 100% 还不会出事")
+	a.own()[0].policy.cleaners += 8
+	check(a.chaos_level() == 2.0 and is_equal_approx(Sim.chaos_risk(2.0), 0.7) and "罚款" in a.chaos_text(), "超过 100% 后，每周都可能出事")
+	var cash: int = int(a.s.co.cash)
+	var day := 6
+	while a.own().all(func(o): return o.open) and day < 200:
+		a._chaos_week(day)
+		day += 7
+	var hit: Dictionary = a.own().filter(func(o): return not o.open)[0]
+	a.s.day = day - 7
+	check(cash - int(a.s.co.cash) == Sim.CHAOS_FINE * int(hit.rooms) and "整顿" in a.open_blocker(hit) and not a.open_hotel(hit), "出事后罚款 ¥%d、停业整顿：%s" % [cash - int(a.s.co.cash), a.open_blocker(hit)])
+	a.s.day = int(hit.shut)
+	check(a.open_hotel(hit), "整顿完可以重新开业")
+	check(Sim.managers_cover(4) == 72 and Sim.managers_cover(5) == 94 and Sim.managers_cover(1) == 18, "几位店长管得过来多少人，和分档一致")
+	a.s = keep
 
 
 func _managers() -> void:
@@ -359,7 +424,7 @@ func _managers() -> void:
 		for sd in 12:
 			var g = start(sd, 2, 900000)
 			run(g, 13)  # 大楼要有经营记录才租得到
-			g.expand(6, {"desk": 1, "cleaners": 3, "mgr": {"name": "测试", "price": 1.0 if level == "good" else 0.2, "care": 1.0 if level == "good" else 0.2, "wage": 8000}})
+			g.expand(6, {"desk": 1, "cleaners": 3, "kiosk": true, "mgr": {"name": "测试", "price": 1.0 if level == "good" else 0.2, "care": 1.0 if level == "good" else 0.2, "wage": 8000}})
 			g.s.hotels[-1].policy.weekday = 420
 			g.s.hotels[-1].policy.weekend = 420
 			run(g, 40)
@@ -389,23 +454,57 @@ func _managers() -> void:
 func _landlords() -> void:
 	print("— 房东")
 	var kinds := {}
-	for sd in 60:
+	var moves := {"up": 0, "down": 0}
+	for sd in 100:
 		var g = start(sd, 0, 500000)
 		var h: Dictionary = g.player()
 		var e: Dictionary = g._lease_offer(h, 319)
 		kinds[e.kind] = int(kinds.get(e.kind, 0)) + 1
-		if e.kind == "lease" and (e.rent < h.rent * 0.94 or e.rent > h.rent * 1.17):
+		moves["up" if e.kind in ["lease", "stay"] else "down"] += 1
+		if e.kind == "lease" and (e.rent < h.rent * 1.04 or e.rent > h.rent * 1.11):
 			kinds.wrong = e.rent
-	check(kinds.has("stay") and kinds.lease > 40 and not kinds.has("wrong"), "续租大多能谈，少数要收回：%s" % kinds)
-	var a = start(3, 0, 500000)
+	check(kinds.size() == 4 and not kinds.has("wrong") and absi(moves.up - moves.down) < 35, "续租事件四种都有，涨和降差不多：%s" % kinds)
+	# 续租时一半机会碰到事件，另一半按原价
 	var seen := 0
-	for i in 60:
-		var res: String = a.advance()
-		while res == "event":
-			if a.s.event.kind in ["lease", "stay"]:
-				seen += 1
-			res = a.resolve(Sim.default_choice(a.s.event) if a.s.event.kind in QUIET else 0)
-	check(seen == 1 and int(a.player().lease_end) == Sim.LEASE_DAYS * 2, "第一年到期前谈一次续租")
+	var same := 0
+	for sd in 100:
+		var g = start(sd, 0, 500000)
+		var h: Dictionary = g.player()
+		g.s.event = {}
+		g._landlord_day(h, int(h.lease_end) - Sim.LEASE_NOTICE)
+		if g.s.event.is_empty():
+			same += 1 if h.rent == Sim.LOTS[0].rent and int(h.lease_end) == Sim.LEASE_DAYS * 2 else 1000
+		else:
+			seen += 1
+	check(seen > 35 and same > 35 and seen + same == 100, "续租 100 次：%d 次碰到房租事件，%d 次按原价续" % [seen, same])
+	# 降租和预付
+	var f = start(4, 0, 500000)
+	run(f, 5)
+	midday(f)
+	var fh: Dictionary = f.player()
+	var cut := {0: 0, 1: 0}
+	for ask in [0, 1]:
+		for d in 60:
+			fh.rent = 15000
+			fh.tough = false
+			f.s.event = {"kind": "soft", "hotel": 0, "day": d, "t": 0.4, "title": "", "text": "", "options": ["", "", ""]}
+			f.answer(ask)
+			if fh.rent < 15000:
+				cut[ask] += 1
+			elif fh.tough != (ask == 1):
+				cut[ask] = -1000
+	check(cut[0] > cut[1] and cut[1] > 10, "提降 5%% 成 %d/60，拿搬走逼降 10%% 成 %d/60，谈崩房东会记仇" % [cut[0], cut[1]])
+	fh.rent = 15000
+	f.s.event = {"kind": "prepay", "hotel": 0, "day": int(f.s.day), "t": 0.4, "rent": 13800, "title": "", "text": "", "options": ["", ""], "need": [82800, 0]}
+	var purse := int(f.s.co.cash)
+	var worth: float = f.net_worth()
+	f.answer(0)
+	check(int(f.s.co.cash) == purse - 82800 and fh.rent == 13800 and int(fh.prepaid) == 6 and absf(f.net_worth() - worth) < 1.0, "预付半年 ¥82,800，月租降到 ¥13,800，净资产不变")
+	for i in 31:
+		f.begin_day()
+		f.s.event = {}
+		f.end_day()
+	check(int(fh.prepaid) == 5, "预付的月份到日子不再扣房租")
 
 	var b = start(4, 0, 500000)
 	run(b, 5)
@@ -424,6 +523,11 @@ func _landlords() -> void:
 		b.s.event = offer.duplicate()
 		b.answer(0)
 		luck["down" if h.rent < 15800 else "up"] += 1
+	offer.options.append("")
+	b.s.event = offer.duplicate()
+	b.answer(3)
+	check(int(h.leave) == int(offer.day) + Sim.LEAVE_DAYS, "涨房租时也可以选搬走")
+	h.leave = -1
 	check(luck.up > 5 and luck.down > 5, "讲价有成有败：成 %d 次，败 %d 次" % [luck.down, luck.up])
 	b.s.event = {"kind": "sale", "hotel": 0, "day": int(b.s.day), "t": 0.4, "title": "", "text": "", "options": ["", ""]}
 	b.answer(0)
@@ -593,7 +697,7 @@ func _stars() -> void:
 	check(occ[0] * 1.03 < occ[1] and occ[1] * 1.03 < occ[2] and occ[2] * 1.03 < occ[3], "房价不变，星级越高客人越多：想来的占房间数 %d%% → %d%% → %d%% → %d%%" % occ.map(func(x): return int(x * 100)))
 	h.policy = was
 	h.star_day = int(a.s.day) - 364 + 2
-	h.mood = 95.0
+	set_mood(a, h, 95.0)
 	h.reviews = [[int(a.s.day) - 1, 480.0, 100]]
 	run(a, 1)
 	check(int(h.star) == 5, "年度复核达标，保住五星（设施 %d，服务 %d%%，%s）" % [a.facility_score(h), a.service_score(h), a.star_missing(h, 5)])
@@ -683,6 +787,7 @@ func _wage_delay() -> void:
 	check(h.wages_due > 0.0 and a.set_wage_delay(true) and h.withhold_pay, "发薪前可以决定拖欠本期工资")
 	check(a.set_wage_delay(false) and not h.withhold_pay, "发薪前可以撤销拖欠")
 	a.set_wage_delay(true)
+	traits(a, {"sue": 1})
 	var due := float(h.wages_due)
 	var mood0: float = h.mood
 	for i in 8:
@@ -715,6 +820,7 @@ func _wage_delay() -> void:
 	var c = start(5, 1, 900000)
 	var hc: Dictionary = c.player()
 	run(c, 1)
+	traits(c, {"sue": -1})
 	c.set_wage_delay(true)
 	for i in 8:
 		if int(hc.wage_delays) > 0:
@@ -726,6 +832,19 @@ func _wage_delay() -> void:
 	check(int(hc.wage_delays) == 1 and hc.arrears, "这局拖欠没有被仲裁")
 	run(c, 2)
 	check(not hc.arrears and hc.wages_due < due, "下个发薪日恢复正常，欠薪补掉、不再算欠薪状态")
+	# 前三次看性格，第四次一定被仲裁，应诉必败
+	hc.wage_delays = 2
+	check(c.arbitration_chance(hc) < 0.1, "员工都怕麻烦，第三次拖欠也只有 %d%% 概率被仲裁" % int(c.arbitration_chance(hc) * 100))
+	hc.wage_delays = 3
+	check(c.arbitration_chance(hc) == 1.0, "第四次拖欠一定被仲裁")
+	hc.wages_due = 10000.0
+	c.set_wage_delay(true, hc)
+	c.s.event = {}
+	c._payroll(hc, int(c.s.day))
+	check(c.s.event.get("kind", "") == "arbitration" and c.s.event.again and "必败" in c.s.event.options[1], "第四次拖欠，发薪日当天就被申请仲裁")
+	var before3: int = int(c.s.co.cash)
+	c.answer(1)
+	check(before3 - int(c.s.co.cash) == 20000 and not hc.arrears, "第四次应诉必败：补发 ¥10,000，再赔 ¥5,000 和律师费 ¥5,000")
 	# 应诉：结果不确定，但至少补发欠薪和律师费
 	var b = start(6, 1, 900000)
 	var hb: Dictionary = b.player()
@@ -739,6 +858,241 @@ func _wage_delay() -> void:
 	b.answer(1)
 	var lost: int = before2 - int(b.s.co.cash)
 	check(hb.wages_due == 0.0 and not hb.arrears and lost >= 15000 and lost <= 23000, "应诉也要补发欠薪，另付律师费或赔偿：¥%d" % lost)
+
+
+func _people() -> void:
+	print("— 员工性格")
+	var a = start(9, 0, 900000)
+	var h: Dictionary = a.player()
+	var seen := {}
+	for i in 300:
+		var p: Dictionary = a._person("desk")
+		for k in Sim.TRAITS:
+			seen[[k, int(p[k])]] = int(seen.get([k, int(p[k])], 0)) + 1
+	check(seen.size() == 9 and seen.values().all(func(n): return n > 60), "三项性格各自随机，好、普通、坏都常见")
+	check(h.team.desk.size() == a.staff("desk") and h.team.cleaners.size() == a.staff("cleaners"), "名单和人数一致")
+	var new: Dictionary = a._person("desk")
+	new.merge({"serve": 1, "sue": 1, "grit": -1}, true)
+	var lines: Array = a.trait_lines(new)
+	check("嘴甜" in lines[0] and "4 周" in lines[1] and lines.size() == 2, "刚来的只看得出服务：%s" % "；".join(lines))
+	new.day = int(a.s.day) - 28
+	lines = a.trait_lines(new)
+	check(lines.size() == 3 and lines.all(func(x): return "：" in x), "相处 4 周后都看得出，每条写明影响：%s" % "；".join(lines))
+	# 心情按个人算：同一件事，玻璃心掉得多、涨得慢
+	traits(a)
+	var trio: Array = a.people_of(h).slice(0, 3)
+	for i in 3:
+		trio[i].grit = [1, 0, -1][i]
+	set_mood(a, h, 60.0)
+	a._cheer(h, -10.0)
+	check(trio.map(func(p): return p.mood) == [55.0, 50.0, 45.0], "同一件事，扛得住的掉 5，普通人掉 10，玻璃心掉 15")
+	var target: float = a.mood_target(h)
+	set_mood(a, h, target - 30.0)
+	a._mood_day(h, 3)
+	check(trio[0].mood > trio[1].mood and trio[1].mood > trio[2].mood and trio[2].mood > target - 30.0, "恢复时，扛得住的最快，玻璃心最慢")
+	check(absf(h.mood - a.people_of(h).reduce(func(t, p): return t + p.mood, 0.0) / a.people_of(h).size()) < 0.001, "店里显示的心情是每个人的平均")
+	a.s.event = {}
+	traits(a)
+	check(absf(a.arbitration_chance(h) - (1.0 - pow(0.9, a.total_staff()))) < 0.001, "普通员工 %d 人，欠薪一次 %d%% 被仲裁" % [a.total_staff(), int(a.arbitration_chance(h) * 100)])
+	var wages: float = Sim.wages_week(h)
+	var list: Array = a.applicants("cleaners")
+	check(list.size() == 3 and var_to_str(list) == var_to_str(a.applicants("cleaners")), "每周有三个人应聘，同一周不会变")
+	a.hire("cleaners", h, list[0])
+	check(a.applicants("cleaners").size() == 2, "招走一个，还剩两个可选")
+	a.s.event = {}
+	for i in 3:
+		a.begin_day()
+		a.end_day()
+	check(h.team.cleaners.any(func(p): return p.name == list[0].name), "挑好的人到岗，进了名单")
+	var first: String = h.team.cleaners[0].name
+	traits(a, {"serve": 1})
+	a.fire("cleaners", h, h.team.cleaners.size() - 1)
+	check(absf(Sim.wages_week(h) - wages) < 0.01, "性格不影响工资")
+	h.team.cleaners[0].name = first + "甲"
+	a.fire("cleaners", h, 0)
+	check(not h.team.cleaners.any(func(p): return p.name == first + "甲") and h.team.cleaners.size() == a.staff("cleaners"), "可以挑名单上的人辞退")
+	# 服务影响评分
+	var score := {}
+	var said := {-1: 0, 1: 0}
+	for x in [-1, 1]:
+		var b = start(9, 1, 900000)
+		traits(b, {"serve": x})
+		for w in 16:
+			run(b, 1)
+			traits(b, {"serve": x})
+			for q in b.player().quotes:
+				said[x] += 1 if ("前台" in q.text or "客房员工" in q.text) and not q.old and not "爱理不理" in q.text else 0
+		score[x] = b.rating(b.player())
+	check(score[1] > score[-1] + 0.1, "全店嘴甜 %.2f 分，全店爱甩脸色 %.2f 分" % [score[1], score[-1]])
+	check(said[1] > 0 and said[-1] > 0, "评价里会点名是谁：夸 %d 次，骂 %d 次" % [said[1], said[-1]])
+	# 评价是随机留下的：破旧的店少得多，其他档一样
+	var wrote := {}
+	for g in [0, 1, 2, 3]:
+		var b = start(9, 1, 900000)
+		traits(b)
+		var bh: Dictionary = b.player()
+		bh.grade = g
+		bh.cond = 80.0
+		bh.reviews = []
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		for i in 200:
+			b._reviews(bh, int(b.s.day), int(b.fair_price(bh)), {"business": 5, "family": 5}, 0, rng)
+		wrote[g] = bh.reviews.reduce(func(t, x): return t + x[2], 0) / 2000.0
+	check(wrote[0] > 0.02 and wrote[0] < 0.12 and wrote[1] > 0.2 and absf(wrote[1] - wrote[2]) < 0.03 and absf(wrote[2] - wrote[3]) < 0.03, "留下评价的客人：破旧 %.0f%%，廉价 %.0f%%，简装 %.0f%%，中档 %.0f%%" % [wrote[0] * 100, wrote[1] * 100, wrote[2] * 100, wrote[3] * 100])
+
+
+## 房间多、人太少会出问题
+func _short_staff() -> void:
+	print("— 人手和房间数")
+	var table: Array = []
+	for rooms in [10, 18, 24, 32, 56, 64]:
+		var c := Sim.fit_crew({"rooms": rooms}, false)
+		table.append([rooms, c.desk, c.cleaners, c.tech])
+	check(table == [[10, 3, 1, 0], [18, 3, 2, 0], [24, 3, 2, 1], [32, 4, 3, 2], [56, 4, 6, 3], [64, 5, 7, 3]], "每种大小该有几个人（房间、前台、客房、维修）：%s" % [table])
+	var small = start(9, 0, 900000)
+	check(Sim.short_text(small.player()).is_empty(), "10 间的小店，最少的人手就够，不提醒")
+	var end := {}
+	for few in [false, true]:
+		var a = start(9, 9, 3000000)
+		traits(a)
+		var h: Dictionary = a.player()
+		h.kiosk = false
+		var c := Sim.fit_crew(h, false)
+		h.policy.desk = 3 if few else c.desk
+		h.policy.cleaners = Sim.min_cleaners(h) + 1
+		h.tech = 0 if few else c.tech
+		h.reviews = []
+		h.wear = 20.0
+		h.cond = 90.0
+		run(a, 12)
+		end[few] = {"cond": h.cond, "queue": 0, "broke": a.s.timeline.filter(func(x): return "热水设备坏了" in x.text).size()}
+		var text: Array = Sim.short_text(h)
+		if few:
+			check(text.size() == 2 and "前台" in text[0] and "排队" in text[0] and "维修工" in text[1] and a.warnings().any(func(x): return "该有" in x), "32 间房人不够，写明少几个人、会怎样：%s" % "；".join(text))
+		else:
+			check(text.is_empty(), "人够了就不提醒")
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 5
+		h.wk.complaints = {}
+		for i in 60:
+			a._reviews(h, int(a.s.day), int(a.fair_price(h)), {"business": 10, "family": 10}, 0, rng)
+		end[few].queue = int(h.wk.complaints.get("queue", 0))
+		end[few].rating = a.rating(h)
+	check(end[true].broke > 0 and end[false].broke == 0 and end[true].cond < end[false].cond, "没有维修工，12 天里热水坏了 %d 次，人够时 %d 次；房间状态 %.1f 对 %.1f" % [end[true].broke, end[false].broke, end[true].cond, end[false].cond])
+	check(end[false].queue == 0 and end[true].queue > 0 and end[true].rating < end[false].rating, "前台不够：%d 位客人抱怨排队，评分 %.2f 对 %.2f" % [end[true].queue, end[true].rating, end[false].rating])
+
+
+## 升级装修时重新开店：改名，清空评价
+func _reopen() -> void:
+	print("— 重新开店")
+	for again in [true, false]:
+		var a = start(9, 0, 5000000)
+		run(a, 6)
+		midday(a)
+		var h: Dictionary = a.player()
+		var old: String = h.sign
+		var n: int = h.reviews.size()
+		h.fame = 40.0
+		h.star = 3
+		check(n > 0 and a.renovate(h, "clean", "新月楼" if again else ""), "有 %d 天的评价，开始装修" % n)
+		check(h.sign == old and h.reviews.size() == n, "施工中还是旧店名和旧评价")
+		h.reno = 1
+		var quotes: int = h.quotes.size()
+		a._reno_day(h)
+		if again:
+			check(h.sign == "新月楼" and h.reviews.is_empty() and h.quotes.is_empty() and h.reopen == "" and int(h.grade) == 2, "重新开店：完工后换了名，评价清空")
+			check(is_equal_approx(a.rating(h), 3.9) and h.fame == 40.0 and h.star == 3, "评分从中性的 3.9 开始，人气和星级还在")
+		else:
+			check(h.sign == old and h.reviews.size() == n and h.quotes.size() == quotes, "沿用旧店：店名和评价都留着")
+
+
+## 员工之间的矛盾和其乐融融
+func _bonds() -> void:
+	print("— 员工关系")
+	var a = start(9, 0, 900000)
+	run(a, 4)
+	a.expand(1, crew(a, 1))
+	run(a, 2)
+	midday(a)
+	traits(a)
+	a.s.bonds = []
+	a.s.event = {}
+	a.s.queue = []
+	var h: Dictionary = a.own()[0]
+	var o: Dictionary = a.own()[1]
+	for i in 2:
+		a._add_staff(h, "cleaners", 1)
+	var x: Dictionary = h.team.cleaners[0]
+	var y: Dictionary = h.team.cleaners[1]
+	var base: float = a.mood_target(h)
+	a._bond(h, x, y, -1, int(a.s.day))
+	var e: Dictionary = a.s.event
+	check(e.kind == "feud" and e.acts == ["move", "fire", "none"] and Sim.default_choice(e) == 2 and x.name in e.title and y.name in e.title, "闹矛盾会弹出来：%s｜%s" % [e.title, "｜".join(e.options)])
+	check(a.mood_goal(h, x) == base - 20.0 and a.mood_goal(h, y) == base - 20.0 and a.mood_goal(h, h.team.cleaners[2]) == base, "有矛盾的两个人心情目标低 20，别人不受影响")
+	a.answer(2)
+	check(a.warnings().any(func(t): return "有矛盾" in t) and a.s.bonds.size() == 1, "先不管，矛盾还在，会一直提醒")
+	a.s.event = e.duplicate(true)
+	var n := [a.staff("cleaners", h), a.staff("cleaners", o)]
+	a.answer(0)
+	check(a.staff("cleaners", h) == n[0] - 1 and a.staff("cleaners", o) == n[1] + 1 and o.team.cleaners.any(func(p): return int(p.id) == int(e.who)), "调去别的店：这边少一个，那边多一个，还是同一个人")
+	check(a.mood_goal(h, x) == base and not a.warnings().any(func(t): return "有矛盾" in t), "分开以后，矛盾不再影响心情")
+	check(a.move_staff(int(e.who), h) and a.mood_goal(h, x) == base - 20.0, "调回来又会吵")
+	var at: Dictionary = a.find_person(int(e.who))
+	a.fire("cleaners", h, at.i)
+	check(a.s.bonds.is_empty() and a.mood_goal(h, x) == base, "辞退一个，矛盾就没了")
+	# 其乐融融
+	a._add_staff(h, "cleaners", 1)
+	y = h.team.cleaners[-1]
+	a._bond(h, x, y, 1, int(a.s.day))
+	check(a.mood_goal(h, x) == minf(100.0, base + 12.0) and a.s.event.is_empty(), "其乐融融：两个人心情目标高 12，不用做决定")
+	a.move_staff(int(y.id), o)
+	check(a.s.bonds.is_empty() and a.mood_goal(h, x) == base, "分开以后好处就没了")
+	a.move_staff(int(y.id), h)
+	check(a.mood_goal(h, x) == base, "再调回来也没有")
+	# 大约每月必定一次，两种都有
+	var kinds := {}
+	var gaps: Array = []
+	var last := -1
+	h.bond_day = -1
+	for i in 1500:
+		a.s.bonds = []
+		a.s.event = {}
+		o.bond_day = 99999
+		a._bond_day(i)
+		for b in a.s.bonds:
+			kinds[b.kind] = int(kinds.get(b.kind, 0)) + 1
+			if last >= 0:
+				gaps.append(i - last)
+			last = i
+	check(gaps.size() > 40 and gaps.min() >= 25 and gaps.max() <= 35, "每隔 %d 到 %d 天必定触发一次，共 %d 次" % [gaps.min(), gaps.max(), gaps.size() + 1])
+	check(kinds.get(1, 0) > 10 and kinds.get(-1, 0) > 10, "矛盾 %d 次，其乐融融 %d 次" % [kinds.get(-1, 0), kinds.get(1, 0)])
+	# 一个人可以和 A 有矛盾，同时和 B 要好，影响叠加；同一对人只有一种关系
+	a.s.bonds = []
+	var z: Dictionary = h.team.cleaners[-1]
+	var w: Dictionary = h.team.desk[0]
+	x = h.team.cleaners[0]
+	a._bond(h, x, z, -1, 0)
+	a._bond(h, x, w, 1, 0)
+	base = a.mood_target(h)
+	check(a.bonds_of(h, x).size() == 2 and a.mood_goal(h, x) == base - 8.0 and a.mood_goal(h, z) == base - 20.0 and a.mood_goal(h, w) == base + 12.0, "和 A 有矛盾，同时和 B 要好：心情目标 −20 再 +12")
+	a.s.bonds = []
+	h.bond_day = -1
+	for i in 1500:
+		a.s.event = {}
+		a._bond_day(i)
+	var pairs := {}
+	for b in a.s.bonds:
+		pairs[[mini(int(b.a), int(b.b)), maxi(int(b.a), int(b.b))]] = true
+	var m: int = a.people_of(h).size()
+	check(pairs.size() == a.s.bonds.size() and pairs.size() == m * (m - 1) / 2, "同一对人不会既好又坏：%d 个人最多 %d 段关系" % [m, pairs.size()])
+	a.s.event = {}
+	# 有店长的店自己处理
+	h.mgr = a.candidates()[0].duplicate()
+	var count: int = a.staff("cleaners", h)
+	a.s.bonds = []
+	a._bond(h, h.team.cleaners[0], h.team.cleaners[1], -1, int(a.s.day))
+	check(a.s.event.is_empty() and a.s.bonds.is_empty() and a.staff("cleaners", h) == count, "有店长的店，店长换掉一个人，不用玩家管")
 
 
 func _gear() -> void:

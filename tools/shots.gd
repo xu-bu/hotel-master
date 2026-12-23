@@ -75,6 +75,8 @@ func _run() -> void:
 	await shot("02_city")
 	await press("西湖边")
 	await shot("02d_empty")
+	await press("半山")
+	await shot("02g_poor")
 	await press("武林广场")
 	await shot("02e_takeover")
 	await press("河坊街")
@@ -87,7 +89,10 @@ func _run() -> void:
 	await plus("客房员工")
 	await shot("02b_crew")
 	# 故意一个人都不带，检查开业按钮
-	for title in ["前台", "客房员工", "客房员工"]:
+	await press("加一台自助入住机")
+	await shot("02f_kiosk")
+	await press("✓ 自助入住机")
+	for title in ["前台", "前台", "前台", "客房员工", "客房员工"]:
 		await finger.tap(finger.row(title)[3])
 	await press("签下租约")
 	expect(ui.open_button != null and ui.open_button.disabled, "没人手时开业按钮应该是灰的")
@@ -96,7 +101,8 @@ func _run() -> void:
 	for i in 30:
 		await process_frame
 	expect(ui.sim.s.clock == frozen, "管理界面里时间应该停住")
-	await plus("前台")
+	for i in 3:
+		await plus("前台")
 	await plus("客房员工")
 	await shot("02c_hiring")
 	await press("回到酒店")
@@ -209,6 +215,13 @@ func _run() -> void:
 	await press("选档次和风格")
 	await press("高档")
 	await shot("26_styles")
+	await finger.tap(finger.buttons().filter(func(b): return b.text.begins_with("¥") and not b.disabled)[0])
+	await shot("26c_reopen")
+	await press("重新开店")
+	await shot("26d_rename")
+	await press("返回")
+	await press("取消")
+	await press("选档次和风格")
 	await press("度假村")
 	await shot("26b_resort")
 	await press("取消")
@@ -219,6 +232,12 @@ func _run() -> void:
 	await press("员工餐")
 	ui.left_scroll.scroll_vertical = 2000
 	await shot("28_mood")
+	var crew: Array = ui.sim.player().team.desk
+	ui.sim.s.bonds = [{"a": int(crew[0].id), "b": int(crew[1].id), "kind": -1}] if crew.size() > 1 else []
+	await press("员工名单和挑人")
+	await shot("28b_team")
+	ui.sim.s.bonds = []
+	await press("关闭")
 	var promo: Dictionary = ui.sim.player()
 	promo.fame = 42.0
 	await press("渠道")
@@ -258,6 +277,15 @@ func _run() -> void:
 	for t in ui.TABS:
 		await press(t)
 		await shot("33_%d" % ui.TABS.find(t))
+	var before := int(ui.sim.s.sel)
+	var few: Dictionary = ui.sim.mine().filter(func(h): return int(h.rooms) > 30)[0]
+	few.policy.desk = 1
+	few.tech = 0
+	ui.sim.s.sel = int(few.id)
+	await press("经营")
+	ui.left_scroll.scroll_vertical = 430
+	await shot("33b_short")
+	ui.sim.s.sel = before
 	await press("设施")
 	await finger.tap(finger.buttons().filter(func(b): return b.text == "选房间")[1])
 	for room in ["301", "302", "405"]:
@@ -268,6 +296,9 @@ func _run() -> void:
 	ui.sim.s.event.t = 0.0
 	await press("回到酒店")
 	await shot("35_lease")
+	await finger.tap(finger.find("速度"))
+	await shot("35b_speed")
+	ui.show_hotel()
 	ui.sim.s.event = {}
 	ui.sim.s.sel = int(ui.sim.mine()[0].id)
 	ui.show_hotel()

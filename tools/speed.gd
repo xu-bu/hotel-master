@@ -27,7 +27,7 @@ func _init() -> void:
 				var sim = Sim.new()
 				sim.new_game(g + 1)
 				var build := {"style": style, "sign": "测试"} if style != "" else {}
-				var crew := {"desk": Sim.min_desk(lot), "cleaners": Sim.min_cleaners(lot)}
+				var crew := Sim.least_crew(lot, not "三班" in a)
 				spent = Sim.START_CASH - sim.cash_after_signing(Sim.site(lot.id, style != ""), crew, build)
 				sim.choose_lot(lot.id, crew, build)
 				sim.s.co.cash = 5000000
@@ -37,7 +37,7 @@ func _init() -> void:
 					Chain._care(sim, sim.player(), {})
 					var res: String = sim.advance()
 					while res == "event":
-						res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "sale", "corp", "manage", "lease"] else 0)
+						res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "sale", "corp", "manage", "lease", "soft", "prepay", "feud"] else 0)
 					if res == "over":
 						dead += 1
 						break

@@ -147,7 +147,7 @@ static func _grow(sim, h: Dictionary, st: Dictionary) -> void:
 static func _pick(sim, st: Dictionary) -> int:
 	var e: Dictionary = sim.s.event
 	if e.kind != "deal":
-		return Sim.default_choice(e) if e.kind in ["corp", "manage", "lease", "sale"] else 0
+		return Sim.default_choice(e) if e.kind in ["corp", "manage", "lease", "sale", "soft", "prepay", "feud"] else 0
 	var no: int = e.options.size() - 1
 	var rich: bool = int(sim.s.co.cash) - int(e.price) >= 40000
 	match st.get("deal", ""):

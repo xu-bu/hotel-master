@@ -67,7 +67,7 @@ func _init() -> void:
 static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
 	var sim = Sim.new()
 	sim.new_game(game_seed)
-	sim.choose_lot(lot_id, {"desk": 1, "cleaners": Sim.min_cleaners(Sim.LOTS[lot_id])}, _build(lot_id, st))
+	sim.choose_lot(lot_id, Sim.least_crew(Sim.LOTS[lot_id]), _build(lot_id, st))
 	sim.open_hotel()
 	sim.s.co.cash += int(st.get("cash", 0))
 	for w in weeks:
@@ -102,6 +102,9 @@ static func _care(sim, h: Dictionary, st: Dictionary) -> void:
 		sim.fire("cleaners", h)
 	for i in Sim.min_cleaners(h) - sim.staff("cleaners", h) - sim.hiring("cleaners", h):
 		sim.hire("cleaners", h)
+	for role in ["desk", "tech"]:  # 房间多的店，前台和维修工招够
+		if sim.staff(role, h) + sim.hiring(role, h) < Sim.need_staff(role, h):
+			sim.hire(role, h)
 	if not h.open:
 		sim.open_hotel(h)
 	var cash := int(sim.s.co.cash)
@@ -125,7 +128,8 @@ static func _expand(sim, st: Dictionary) -> void:
 		return
 	var who: Array = sim.candidates()
 	who.sort_custom(func(a, b): return a.price + a.care > b.price + b.care)
-	var c := {"desk": 1, "cleaners": Sim.min_cleaners(Sim.LOTS[best]) + 1, "mgr": who[0]}
+	var c := Sim.least_crew(Sim.LOTS[best])
+	c.merge({"cleaners": c.cleaners + 1, "mgr": who[0]}, true)
 	var gap: int = 60000 - sim.cash_after_signing(Sim.LOTS[best], c, _build(best, st))
 	if gap > 0 and st.get("borrow", false) and sim.credit_line() >= gap:
 		sim.borrow(gap, true)
@@ -142,7 +146,7 @@ static func _build(lot: int, st: Dictionary) -> Dictionary:
 static func _pick(sim, st: Dictionary) -> int:
 	var e: Dictionary = sim.s.event
 	match e.kind:
-		"deal", "sale": return Sim.default_choice(e)
+		"deal", "sale", "soft", "prepay", "feud": return Sim.default_choice(e)
 		"corp": return st.get("corp", 2)
 		"manage": return 0 if st.get("manage", false) else 2
 		"lease": return st.get("lease", 2)

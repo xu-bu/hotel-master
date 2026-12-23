@@ -10,6 +10,15 @@ func check(ok: bool, what: String) -> void:
 		failed += 1
 
 
+## 把所有员工的某几项性格都设成 to，默认全是普通人，免得随机性格影响别的测试
+func traits(sim, to := {"serve": 0, "sue": 0, "grit": 0}) -> void:
+	for h in sim.mine():
+		sim._sync_team(h)
+		for role in h.team:
+			for p in h.team[role]:
+				p.merge(to, true)
+
+
 func start(game_seed: int, lot: int, cleaners: int, desk: int):
 	var sim = Sim.new()
 	sim.new_game(game_seed)
@@ -19,6 +28,7 @@ func start(game_seed: int, lot: int, cleaners: int, desk: int):
 	if h.bare:
 		h.bare = false
 		h.free_days = 0
+	h.kiosk = true  # 一名前台就能开业
 	for i in cleaners:
 		sim.hire("cleaners")
 	for i in desk:
@@ -34,7 +44,7 @@ func run(sim, weeks: int) -> void:
 	for i in weeks:
 		var res: String = sim.advance()
 		while res == "event":
-			res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "corp", "manage", "lease", "sale", "stay"] else 0)
+			res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "corp", "manage", "lease", "sale", "stay", "soft", "prepay", "feud"] else 0)
 		if res == "over":
 			return
 
@@ -118,11 +128,39 @@ func _init() -> void:
 	# 签约前选好员工，第一天就能开业；取消招聘全额退钱
 	var crew = Sim.new()
 	crew.new_game(3)
-	crew.choose_lot(4, {"desk": 1, "cleaners": 2, "tech": 0})
+	crew.choose_lot(4, {"desk": 1, "cleaners": 2, "tech": 0, "kiosk": true})
 	check(crew.open_hotel(), "带够人签约，第一天就能开业")
 	var had := int(crew.s.co.cash)
 	crew.hire("desk")
 	check(crew.cancel_hire("desk") and int(crew.s.co.cash) == had and not crew.cancel_hire("desk"), "取消招聘退回全部招聘费，也不能重复退")
+
+	# 前台：标准三班 3 人；2 人加班也能开，心情大跌；1 人要有自助入住机
+	var shift = Sim.new()
+	shift.new_game(3)
+	shift.choose_lot(0, {"desk": 3, "cleaners": 1})
+	var sh: Dictionary = shift.player()
+	check(shift.open_hotel() and not Sim.overtime(sh) and shift.run_rate(sh).is_empty(), "三名前台正常开业")
+	traits(shift)
+	var calm: float = shift.mood_target(sh)
+	check(shift.fire("desk") and sh.open and Sim.overtime(sh) and calm - shift.mood_target(sh) == Sim.OVERTIME_MOOD, "裁到两名前台还能营业，心情目标从 %d 掉到 %d" % [calm, shift.mood_target(sh)])
+	run(shift, 6)
+	var rate: Dictionary = shift.run_rate(sh)
+	check(sh.mood < Sim.MOOD_BAD, "加班六周后，心情 %d" % int(sh.mood))
+	sh.policy.desk = 3
+	var full_rate: Dictionary = shift.run_rate(sh)
+	check(full_rate.profit < rate.profit and full_rate.profit < 0, "预计按实际人数算：两名前台每月 ¥%d，三名 ¥%d" % [rate.profit, full_rate.profit])
+	sh.policy.desk = 1
+	check(not Sim.has_min_staff(sh) and shift.buy_kiosk(sh) and not shift.buy_kiosk(sh), "一名前台不够，去买自助入住机")
+	sh.open = false
+	run(shift, 1)
+	check(sh.kiosk and shift.open_hotel(sh) and not Sim.overtime(sh), "装好自助机，一名前台就能开业")
+	var old = Sim.new()
+	old.new_game(3)
+	old.choose_lot(0, {"desk": 1, "cleaners": 1, "kiosk": true})
+	old.open_hotel()
+	old.player().erase("kiosk")
+	old.migrate()
+	check(old.player().kiosk and Sim.has_min_staff(old.player()), "旧存档里一名前台的店送一台自助机，不会停业")
 
 	# 实时播放：一天里显示的现金从昨晚的数接上，走到真实现金；房间状态和住客数对得上
 	var live = start(11, 5, 2, 1)

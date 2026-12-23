@@ -70,6 +70,17 @@ func find(text: String) -> Button:
 	return null
 
 
+## 点开下拉框，选第 i 项
+func pick(b: OptionButton, i: int) -> void:
+	await tap(b)
+	var menu := b.get_popup()
+	var at := Vector2(menu.position) + Vector2(menu.size.x / 2.0, menu.size.y * (i + 0.5) / b.item_count)
+	_touch(at, true)
+	await wait(2)
+	_touch(at, false)
+	await wait()
+
+
 ## 带 − 和 + 的行：[标题, 说明, 数字, −, +]
 func rows() -> Array:
 	var out: Array = []
@@ -96,5 +107,5 @@ func look() -> String:
 				var t: String = x.text
 				if t.length() == 5 and t[2] == ":" and t.substr(0, 2).is_valid_int() and t.substr(3, 2).is_valid_int():
 					continue  # 酒店时钟会自己走，不算界面变化
-				out.append(t + ("灰" if x is Button and x.disabled else ""))
+				out.append(t + ("灰" if x is Button and x.disabled else "") + ("展开" if x is OptionButton and x.get_popup().visible else ""))
 	return "|".join(out)

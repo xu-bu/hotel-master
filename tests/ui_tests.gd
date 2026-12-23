@@ -42,7 +42,9 @@ func _run() -> void:
 			await _test_steppers()
 			await _test_every_button()
 			await _test_swipe()
+			await _test_speed()
 			await _test_company()
+			await _test_move_staff()
 			await _test_rooms()
 			await _test_photos()
 			await _test_styles()
@@ -92,7 +94,7 @@ func _make_states() -> void:
 	states["刚签约，没有员工"] = sim.s.duplicate(true)
 	sim = Sim.new()
 	sim.new_game(42)
-	sim.choose_lot(4, {"desk": 1, "cleaners": 2, "tech": 1})
+	sim.choose_lot(4, {"desk": 1, "cleaners": 2, "tech": 1, "kiosk": true})
 	sim.open_hotel()
 	for i in 14:
 		var r: String = sim.advance()
@@ -117,7 +119,7 @@ func _make_states() -> void:
 	sim.s.event = {}
 	sim.s.co.cash = 900000
 	var who: Dictionary = sim.candidates()[0]
-	sim.expand(6, {"desk": 1, "cleaners": 3, "mgr": who})
+	sim.expand(6, {"desk": 1, "cleaners": 3, "mgr": who, "kiosk": true})
 	sim.player().corp = [{"name": "一家设计院", "rooms": 3, "price": 300, "until": int(sim.s.day) + 60}]
 	sim.player().gear = {"bed": {"rooms": [0, 1, 2], "day": int(sim.s.day)}}
 	var spare: Array = Sim.LOTS.filter(func(l): return sim.lot_user(l.id).is_empty())
@@ -134,7 +136,7 @@ func _make_states() -> void:
 	sim.s.sel = int(sim.mine()[2].id)
 	states["三家店，看代管的"] = sim.s.duplicate(true)
 	sim.s.sel = int(sim.mine()[0].id)
-	for back in range(1, 30):  # 有一成机会是“想收回楼”，这里要普通的续租
+	for back in range(1, 60):  # 房租事件有好几种，这里要房东涨租的
 		sim.s.event = sim._lease_offer(sim.mine()[1], int(sim.s.day) - back)
 		if sim.s.event.kind == "lease":
 			break
@@ -166,12 +168,12 @@ func open(state: String, screen: String) -> void:
 			ui.sim = Sim.new()
 			ui.sim.new_game(42)
 			ui.picked = 0
-			ui.crew = {"desk": 1, "cleaners": 1, "tech": 0}
+			ui.crew = {"desk": 3, "cleaners": 1, "tech": 0, "kiosk": false}
 			ui.show_city()
 		"选分店": ui._start_expand()
 		"选分店员工":
 			ui._start_expand()
-			ui.crew = {"desk": 1, "cleaners": 1, "tech": 0}
+			ui.crew = {"desk": 3, "cleaners": 1, "tech": 0, "kiosk": false}
 			ui.show_city()
 		"酒店": ui.show_hotel()
 		"结束":
@@ -200,18 +202,33 @@ func _test_new_game() -> void:
 	check(f.row("客房员工")[2].text == "2 人", "开局可以多带一名客房员工")
 	await tap_text("签下租约")
 	var h: Dictionary = ui.sim.player()
-	check(h.sign == "梧桐小院" and h.policy.cleaners == 2 and h.policy.desk == 1, "签约后店名生效、员工已经在岗")
-	check(int(ui.sim.s.co.cash) == 98000 - 3 * Sim.HIRE_COST, "签约扣了 3 个人的招聘费，剩 ¥%s" % Sim.money(ui.sim.s.co.cash))
+	check(h.sign == "梧桐小院" and h.policy.cleaners == 2 and h.policy.desk == 3 and not h.kiosk, "签约后店名生效，默认三班前台，员工已经在岗")
+	check(int(ui.sim.s.co.cash) == 122000 - 5 * Sim.HIRE_COST, "签约扣了 5 个人的招聘费，剩 ¥%s" % Sim.money(ui.sim.s.co.cash))
 	await tap_text("开业")
 	check(h.open, "第一天就能开业")
 
 	await open("", "选员工")
 	await tap(f.row("前台")[3])
-	check("低于最少配置" in f.look(), "人数选少了会提醒")
+	check("强制加班" in f.look(), "只带 2 名前台，提醒要强制加班")
+	await tap(f.row("前台")[3])
+	check("低于最少配置" in f.look(), "只带 1 名前台，开不了业")
+	await tap_text("加一台自助入住机")
+	check(f.row("前台")[2].text == "1 人" and not "低于最少配置" in f.look(), "有自助机，1 名前台就够")
+	await tap_text("✓ 自助入住机")
+	await tap(f.row("前台")[3])
+	await tap(f.row("前台")[3])
 	await tap_text("签下租约")
 	var b: Button = f.find("开业")
 	await tap(b)
 	check(b.disabled and not ui.sim.player().open, "人手不够，开业按钮点不动")
+
+	await open("", "选员工")
+	await tap(f.row("前台")[3])
+	await tap_text("签下租约")
+	await tap_text("开业")
+	check(not ui.sim.player().open and "强制加班开业" in f.look(), "两名前台开业前弹出提醒")
+	await tap_text("开业")
+	check(ui.sim.player().open and Sim.overtime(ui.sim.player()), "确认后可以加班开业")
 
 
 ## 不是最新版就进不了游戏。用本机的小服务器冒充 GitHub，走真正的网络请求
@@ -326,7 +343,7 @@ func _test_every_button() -> void:
 			n += 1
 			check(f.look() != before, "%s／%s 的“%s”点了没反应" % [place[0], place[1], text], true)
 			if ui.overlay != null:
-				await tap_text("关闭" if text == "看照片" else "取消")
+				await tap_text("关闭" if text in ["看照片", "员工名单和挑人"] else "取消")
 				check(ui.overlay == null and f.look() == before, "%s 的弹窗可以取消" % text, true)
 	check(n >= 100, "%d 个界面，点了 %d 个按钮，每个都有反应" % [places.size(), n])
 
@@ -337,6 +354,32 @@ func _test_swipe() -> void:
 	var at: Vector2 = ui.left_scroll.get_global_rect().get_center()
 	await f.swipe(at, Vector2(0, -200))
 	check(ui.left_scroll.scroll_vertical > 50, "评价列表能用手指滑动（滑了 %d）" % ui.left_scroll.scroll_vertical)
+
+
+## 下拉框选速度；加速时碰到事件会停下来等
+func _test_speed() -> void:
+	await open("营业 14 周", "酒店")
+	ui.day_seconds = 20.0
+	ui.sim.s.event = {}
+	ui.sim.s.queue = []
+	var passed := {}
+	for i in 3:
+		var b: OptionButton = f.find("速度")
+		await f.pick(b, i)
+		check(ui.speed == ui.SPEEDS[i] and b.text == "速度 %dx" % ui.SPEEDS[i] and not b.get_popup().visible, "下拉框选到 %s" % b.text)
+		ui.sim.s.clock = 0.1
+		await f.wait(20)
+		passed[i] = float(ui.sim.s.clock) - 0.1
+	check(absf(passed[1] / passed[0] - 5.0) < 0.6 and absf(passed[2] / passed[0] - 10.0) < 1.2, "5x 快 %.1f 倍，10x 快 %.1f 倍" % [passed[1] / passed[0], passed[2] / passed[0]])
+	ui.sim.s.event = {"kind": "walk", "count": 1, "cost": 300, "hotel": int(ui.sim.player().id), "day": int(ui.sim.s.day) - 1, "t": 0.0, "title": "测试", "text": "", "options": ["赔", "不赔"]}
+	await f.wait(5)
+	var at := float(ui.sim.s.clock)
+	await f.wait(20)
+	check(float(ui.sim.s.clock) == at and "已暂停" in f.look(), "10x 时碰到事件，时间停下来等")
+	await tap_text("赔")
+	await f.wait(10)
+	check(float(ui.sim.s.clock) != at, "决定以后接着走")
+	ui.speed = 1
 
 
 ## 只用手指：开第二家店、切换、选店长
@@ -352,6 +395,7 @@ func _test_company() -> void:
 	await type_name("江畔客栈")
 	await tap_text("下一步：选员工")
 	await tap(f.buttons().filter(func(b): return "店长" in b.text)[1])
+	check(not "还差 1 位" in f.look(), "选了店长以后，不再提示还差一位")
 	await tap_text("签下租约")
 	var h: Dictionary = ui.sim.player()
 	check(ui.sim.mine().size() == 2 and Sim.LOTS[h.lot].area == "滨江" and h.sign == "江畔客栈" and not h.mgr.is_empty(), "用手指开了第二家店，起了自己的店名，带着店长")
@@ -359,12 +403,30 @@ func _test_company() -> void:
 	await tap_text("开业")
 	check(h.open, "第二家店开业")
 	await create_timer(0.3).timeout  # 等标签上的感叹号消失
-	await tap_text("火车东站")
+	await tap(f.buttons().filter(func(b): return b.text.ends_with("火车东站"))[0])
 	check(Sim.LOTS[ui.sim.player().lot].area == "火车东站" and "火车东站" in ui.live.date.title.text, "点标签切换到另一家店")
 	await open("三家店，看代管的", "酒店")
 	check("业主的钱" in f.look(), "代管的店显示业主的钱")
 	await open("三家店，房东来谈", "酒店")
-	check(f.find("签三年") != null and "否则按“续一年”处理" in f.look(), "房东卡片写明不处理会怎样")
+	check(f.find("签三年") != null and "否则按“答应”处理" in f.look() and f.find("搬走") != null, "房东卡片写明不处理会怎样")
+
+
+## 用手指把有矛盾的员工调去别的店
+func _test_move_staff() -> void:
+	await open("三家店，看有店长的", "经营")
+	var sim = ui.sim
+	var h: Dictionary = sim.player()
+	sim._add_staff(h, "cleaners", 2)
+	var pair: Array = h.team.cleaners.slice(0, 2)
+	sim.s.bonds = [{"a": int(pair[0].id), "b": int(pair[1].id), "kind": -1}]
+	var before: int = sim.staff("cleaners")
+	await tap_text("员工名单和挑人")
+	await tap_text("客房员工")
+	check("和%s有矛盾" % pair[1].name in f.look() and "心情 " in f.look(), "名单里写明谁和谁有矛盾、各自的心情")
+	await tap(f.buttons().filter(func(b): return b.text == "调店")[0])
+	check("调去哪家店" in f.look() and "地段" in f.look(), "调店时列出别的店，带地段和档位")
+	await tap(f.buttons()[0])
+	check(sim.staff("cleaners") == before - 1 and ui.overlay == null and int(sim.find_person(int(pair[0].id)).hotel.id) != int(h.id), "人调走了")
 
 
 ## 选房间加装：点几间、装上、钱扣对
@@ -424,7 +486,7 @@ func _test_photos() -> void:
 	check(thumb.region(Vector2(1024, 768)).encloses(Photos.sign_area("")), "缩略图里招牌是完整的")
 	await tap_text("滨江")
 	check(f.find("大楼房东") != null and f.find("大楼房东").disabled, "开局租不了大楼，按钮上写明原因")
-	await tap_text("武林广场")
+	await tap_text("钱江新城")
 	check(f.find("现金还差") != null and f.find("现金还差").disabled and "转让费" in f.look(), "开局付不起转让费的店，按钮上写明还差多少")
 
 	await open("刚签约，没有员工", "设施")
@@ -475,7 +537,7 @@ func _test_two_kinds() -> void:
 	box = ui.find_children("*", "LineEdit", true, false)[0]
 	check(box.text == "云栖小筑" and f.find("签约，开始装修") != null, "打字起名、亲手选风格后可以签约")
 	var before: float = ui.sim.live_cash({})
-	var cost: int = ui.sim.signing_cost(Sim.LOTS[ui.picked]) + ui.sim.fit_out_cost(Sim.LOTS[ui.picked], "designer")
+	var cost: int = ui.sim.signing_cost(Sim.LOTS[ui.picked], {}, {"style": "designer"}) + ui.sim.fit_out_cost(Sim.LOTS[ui.picked], "designer")
 	await tap_text("签约，开始装修")
 	var h: Dictionary = ui.sim.player()
 	check(h.sign == "云栖小筑" and h.reno_kind == "designer" and h.bare and absf(before - ui.sim.live_cash({}) - cost) < 2.0, "用手指给空楼起名、选设计师风格，签约开工")
@@ -516,8 +578,25 @@ func _test_styles() -> void:
 	await tap_text("高档")
 	await tap(f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "chinese"))))
 	check("新中式" in f.look() and "大堂" in f.look(), "确认框写明选的风格和大堂的钱")
-	await tap_text("开始装修")
-	check(h.reno_kind == "chinese" and int(h.reno) > 0, "用手指选新中式开工")
+	check("要重新开店吗" in f.look() and f.find("沿用旧店") != null, "开工前问要不要重新开店")
+	await tap_text("重新开店")
+	check(f.find("重新开店，开始装修") != null, "默认填着旧店名，不改也能开工")
+	ui.find_children("*", "LineEdit", true, false)[0].clear()
+	ui.find_children("*", "LineEdit", true, false)[0].text_changed.emit("")
+	check(f.find("先起个名字").disabled, "店名空着不能开工")
+	await type_name("新月楼")
+	await tap_text("重新开店，开始装修")
+	check(h.reno_kind == "chinese" and int(h.reno) > 0 and h.reopen == "新月楼" and ui.overlay == null, "用手指选新中式，重新开店，改了名")
+	h.reno = 0
+	h.reno_kind = ""
+	h.reopen = ""
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap_text("选档次和风格")
+	await tap_text("高档")
+	await tap(f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "chinese"))))
+	await tap_text("沿用旧店")
+	check(h.reno_kind == "chinese" and h.reopen == "", "也可以沿用旧店开工")
 
 
 ## 推广：点一下花钱涨人气
@@ -555,6 +634,16 @@ func _test_mood_and_stars() -> void:
 	check("meal" in h.perks and "✓ 员工餐" in f.look(), "用手指加员工餐，按钮打勾")
 	await tap_text("✓ 员工餐")
 	check(h.perks.is_empty(), "再点一下取消")
+	# 员工名单：看性格，挑人招
+	ui.sim.s.co.cash = 500000
+	var coming: int = ui.sim.hiring("cleaners")
+	await tap_text("员工名单和挑人")
+	check(ui.overlay.find_children("*", "ScrollContainer", true, false)[0].size.y > 400, "名单看得见，没有被压扁")
+	check("应聘" in f.look() and "来了" in f.look() and "：" in f.look(), "名单里能看到员工的特点和本周应聘的人")
+	await tap_text("客房员工")
+	await tap(f.buttons().filter(func(b): return b.text == "招")[0])
+	check(ui.sim.hiring("cleaners") == coming + 1 and not h.jobs[-1].get("who", {}).is_empty() and ui.overlay == null, "挑一个人招进来")
+	ui.sim.cancel_hire("cleaners")
 	# 拖欠本期工资：二次确认，发薪前可撤销
 	h.wages_due = 12000.0
 	h.withhold_pay = false
@@ -579,6 +668,8 @@ func _test_mood_and_stars() -> void:
 	h.grade = 5
 	h.style = "grand"
 	h.cond = 100.0
+	for p in ui.sim.people_of(h):
+		p.mood = 100.0
 	h.mood = 100.0
 	h.reviews = [[int(ui.sim.s.day), 490.0, 100]]
 	h.opened = int(ui.sim.s.day) - 400

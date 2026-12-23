@@ -23,7 +23,7 @@ func _init() -> void:
 			for g in int(a[0]):
 				var sim = Sim.new()
 				sim.new_game(g + 1)
-				sim.choose_lot(lot, {"desk": Sim.min_desk(Sim.LOTS[lot]), "cleaners": Sim.min_cleaners(Sim.LOTS[lot])})
+				sim.choose_lot(lot, Sim.least_crew(Sim.LOTS[lot]))
 				sim.s.co.cash += 90000000
 				var h: Dictionary = sim.player()
 				h.bare = false  # 空楼当成已经装好
@@ -41,7 +41,7 @@ func _init() -> void:
 					h.policy.weekend = int(sim.fair_price(h))
 					var res: String = sim.advance()
 					while res == "event":
-						res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "sale", "corp", "manage", "lease"] else 0)
+						res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "sale", "corp", "manage", "lease", "soft", "prepay", "feud"] else 0)
 					if w < 12:
 						continue
 					var x: Dictionary = h.hist[-1]
