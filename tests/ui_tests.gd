@@ -67,6 +67,21 @@ func tap_text(text: String) -> void:
 		await tap(b)
 
 
+func type_name(text: String) -> void:
+	var boxes: Array = ui.find_children("*", "LineEdit", true, false)
+	check(not boxes.is_empty(), "签约前有店名输入框", true)
+	if boxes.is_empty():
+		return
+	var box: LineEdit = boxes[0]
+	await f.tap(box)
+	for c in text:
+		var key := InputEventKey.new()
+		key.unicode = c.unicode_at(0)
+		key.pressed = true
+		Input.parse_input_event(key)
+		await f.wait(1)
+
+
 # ---------- 几种局面 ----------
 
 func _make_states() -> void:
@@ -136,6 +151,7 @@ func open(state: String, screen: String) -> void:
 		ui.sim.s = states[state].duplicate(true)
 	ui.day_seconds = 1000000.0  # 时间几乎不走，变化只可能来自点击
 	ui.crew = {}
+	ui.build = {}
 	ui.expanding = false
 	match screen:
 		"标题":
@@ -175,13 +191,16 @@ func _test_new_game() -> void:
 	await tap_text("新开一局")
 	await tap_text("河坊街")
 	await tap_text("下一步")
+	check(f.find("先起个名字").disabled, "接手店不起名不能往下走")
+	await type_name("梧桐小院")
+	await tap_text("下一步：选员工")
 	var r: Array = f.row("客房员工")
 	check(not r.is_empty() and r[2].text == "1 人", "开局默认带最少员工")
 	await tap(r[4])
 	check(f.row("客房员工")[2].text == "2 人", "开局可以多带一名客房员工")
 	await tap_text("签下租约")
 	var h: Dictionary = ui.sim.player()
-	check(h.policy.cleaners == 2 and h.policy.desk == 1, "签约后员工已经在岗")
+	check(h.sign == "梧桐小院" and h.policy.cleaners == 2 and h.policy.desk == 1, "签约后店名生效、员工已经在岗")
 	check(int(ui.sim.s.co.cash) == 98000 - 3 * Sim.HIRE_COST, "签约扣了 3 个人的招聘费，剩 ¥%s" % Sim.money(ui.sim.s.co.cash))
 	await tap_text("开业")
 	check(h.open, "第一天就能开业")
@@ -330,10 +349,12 @@ func _test_company() -> void:
 	check("你有 1 家" in f.find("火车东站").text and "已经接了" in f.look() and f.find("下一步：起名") != null, "自己的区域写明有几家，还能再租空楼")
 	await tap_text("滨江")
 	await tap_text("下一步")
+	await type_name("江畔客栈")
+	await tap_text("下一步：选员工")
 	await tap(f.buttons().filter(func(b): return "店长" in b.text)[1])
 	await tap_text("签下租约")
 	var h: Dictionary = ui.sim.player()
-	check(ui.sim.mine().size() == 2 and Sim.LOTS[h.lot].area == "滨江" and not h.mgr.is_empty(), "用手指开了第二家店，带着店长")
+	check(ui.sim.mine().size() == 2 and Sim.LOTS[h.lot].area == "滨江" and h.sign == "江畔客栈" and not h.mgr.is_empty(), "用手指开了第二家店，起了自己的店名，带着店长")
 	check(f.find("开业") != null and not f.find("开业").disabled, "有店长的第二家店可以开业")
 	await tap_text("开业")
 	check(h.open, "第二家店开业")
@@ -437,8 +458,8 @@ func _test_two_kinds() -> void:
 	ui.show_city()
 	await f.wait()
 	await tap_text("西湖边" if ui.sim.lot_user(3).is_empty() else "拱宸桥")
-	await tap_text("下一步：起名")
-	check(f.find("先起个名字").disabled, "没起名不能签约")
+	await tap_text("下一步")
+	check(f.find("先起个名字").disabled, "空楼没起名不能签约")
 	var box: LineEdit = ui.find_children("*", "LineEdit", true, false)[0]
 	await f.tap(box)
 	for c in "云栖小筑":
@@ -447,9 +468,12 @@ func _test_two_kinds() -> void:
 		key.pressed = true
 		Input.parse_input_event(key)
 		await f.wait(1)
-	check(box.text == "云栖小筑" and f.find("签约，开始装修") != null, "打字起名后可以签约")
+	check(box.text == "云栖小筑" and f.find("先选装修档次").disabled, "没选档次时按钮写明原因")
 	await tap_text("高档")
+	check(f.find("先亲手选装修风格").disabled, "选了档次不选具体风格不能签约")
 	await tap_text("设计师")
+	box = ui.find_children("*", "LineEdit", true, false)[0]
+	check(box.text == "云栖小筑" and f.find("签约，开始装修") != null, "打字起名、亲手选风格后可以签约")
 	var before: float = ui.sim.live_cash({})
 	var cost: int = ui.sim.signing_cost(Sim.LOTS[ui.picked]) + ui.sim.fit_out_cost(Sim.LOTS[ui.picked], "designer")
 	await tap_text("签约，开始装修")
@@ -531,6 +555,20 @@ func _test_mood_and_stars() -> void:
 	check("meal" in h.perks and "✓ 员工餐" in f.look(), "用手指加员工餐，按钮打勾")
 	await tap_text("✓ 员工餐")
 	check(h.perks.is_empty(), "再点一下取消")
+	# 拖欠本期工资：二次确认，发薪前可撤销
+	h.wages_due = 12000.0
+	h.withhold_pay = false
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap_text("拖欠本期工资")
+	check(ui.overlay != null, "拖欠工资要先确认")
+	await tap_text("取消")
+	check(not h.withhold_pay and ui.overlay == null, "取消后不拖欠")
+	await tap_text("拖欠本期工资")
+	await tap_text("确认拖欠")
+	check(h.withhold_pay and "已决定拖欠本期工资" in f.look(), "确认后本期工资标记为拖欠")
+	await tap_text("撤销拖欠")
+	check(not h.withhold_pay, "发薪前可以撤销拖欠")
 	await tap_text("口碑")
 	await tap_text("三星")
 	check("还没有星级" in f.look() and "至少 30 间房" in f.look(), "口碑页列出三星的要求")

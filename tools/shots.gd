@@ -79,6 +79,11 @@ func _run() -> void:
 	await shot("02e_takeover")
 	await press("河坊街")
 	await press("下一步")
+	await shot("02a_name")
+	var name_box: LineEdit = ui.find_children("*", "LineEdit", true, false)[0]
+	name_box.text = "梧桐小院"
+	name_box.text_changed.emit(name_box.text)
+	await press("下一步：选员工")
 	await plus("客房员工")
 	await shot("02b_crew")
 	# 故意一个人都不带，检查开业按钮
@@ -233,6 +238,10 @@ func _run() -> void:
 	await press("滨江")
 	await shot("30_expand")
 	await press("下一步")
+	var expand_box: LineEdit = ui.find_children("*", "LineEdit", true, false)[0]
+	expand_box.text = "江畔客栈"
+	expand_box.text_changed.emit(expand_box.text)
+	await press("下一步：选员工")
 	await finger.tap(finger.buttons().filter(func(b): return "店长" in b.text)[0])
 	await shot("31_expand_crew")
 	await press("签下租约")

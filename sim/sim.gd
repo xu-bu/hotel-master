@@ -173,6 +173,10 @@ const PERKS := {  # cost 是每人每月
 	"party": {"name": "过节费和团建", "cost": 150, "mood": 4.0},
 }
 const MOOD_OK := 60.0
+const WITHHOLD_MOOD := 30.0  # 拖欠一次工资，心情立刻下降这么多
+const ARBITRATION_CHANCE := 0.35
+const ARBITRATION_COMP := 0.25  # 和解时按欠薪支付的经济补偿
+const ARBITRATION_LEGAL := 5000.0
 const MOOD_BAD := 45.0
 const TURNOVER := 0.2018  # 心情一般时，一年里走掉的员工比例
 const KEEP_BONUS := 2000
@@ -214,7 +218,7 @@ const ROLE_NAME := {"desk": "前台", "cleaners": "客房员工", "tech": "维�
 
 ## 地段是杭州真实的区域，门牌是虚构的。look 是这栋楼自带的建筑风格。租金按 DATA.md 里的每间房月租估算
 ## 两种楼。
-## 接手：原老板不干了，付转让费接过来。style 是现有风格，不写就是破旧。每个区域只有一家，店名不变，可以翻新，也可以换档次和风格。
+## 接手：原老板不干了，付转让费接过来。style 是现有风格，不写就是破旧。每个区域只有一家，签约前要起新名字，可以翻新，也可以换档次和风格。
 ## 空楼（bare）：自己起名、选风格、付装修费，有装修免租期。每个区域都有，想开几家开几家。写了 bare 的区域没有店转让。
 const LOTS := [
 	{"id": 0, "look": "青砖老宅", "area": "河坊街", "max_floors": 3, "foundation": 3, "cap": 295, "name": "梧桐里 7 号", "rooms": 10, "floors": 2, "rent": 15000, "business": -0.25, "family": 0.15, "level": 0.92, "cond": 62, "x": 0.40, "y": 0.60, "note": "老城区。便宜、有味道，但设备旧"},
@@ -421,9 +425,9 @@ func first_rent(lot: Dictionary) -> int:
 
 
 ## crew 是签约前就招好的人（desk / cleaners / tech 各几个，mgr 是店长），签约当天就在岗。
-## build 是空楼用的：style 风格，sign 店名
+## build：sign 店名（所有店都要），style 装修风格（空楼必填），bare 明确标记租空楼。
 func choose_lot(lot_id: int, crew := {}, build := {}) -> void:
-	var lot := site(lot_id, not build.is_empty())
+	var lot := site(lot_id, _build_is_bare(lot_id, build))
 	var left := cash_after_signing(lot, crew)
 	s.co = _make_company()
 	s.co.cash = left
@@ -448,7 +452,7 @@ static func site(lot_id: int, bare: bool) -> Dictionary:
 func expand(lot_id: int, crew := {}, build := {}) -> bool:
 	if expand_blocker(lot_id, crew, build) != "":
 		return false
-	var lot := site(lot_id, not build.is_empty())
+	var lot := site(lot_id, _build_is_bare(lot_id, build))
 	s.co.cash -= signing_cost(lot, crew)  # 只减该付的，今天还没到账的收入要留着
 	var h := _add_hotel(lot, "%s店" % lot.area, crew, build)
 	s.sel = int(h.id)
@@ -464,13 +468,19 @@ func lot_blocker(lot: Dictionary) -> String:
 	return "大楼房东只租给经营满 %d 周的人" % BIG_WEEKS if big(lot) > 1.0 and s.history.size() < BIG_WEEKS else ""
 
 
+static func _build_is_bare(lot_id: int, build: Dictionary) -> bool:
+	return LOTS[lot_id].get("bare", false) or build.get("bare", false) or build.get("style", "") != ""
+
+
 ## 为什么不能租这栋；空字符串表示可以
 func expand_blocker(lot_id: int, crew := {}, build := {}) -> String:
-	var lot := site(lot_id, not build.is_empty())
+	var lot := site(lot_id, _build_is_bare(lot_id, build))
 	if not lot.get("bare", false) and takeover_blocker(lot_id) != "":
 		return takeover_blocker(lot_id)
 	if lot_blocker(lot) != "":
 		return lot_blocker(lot)
+	if not build.is_empty() and str(build.get("sign", "")).strip_edges() == "":
+		return "先给酒店起个名字"
 	if lot.get("bare", false) and build.get("style", "") == "":
 		return "空楼要先选装修风格"
 	if build.get("style", "") != "" and style_blocker({"lot": lot_id}, build.style) != "":
@@ -499,10 +509,12 @@ func lot_user(lot_id: int) -> Dictionary:
 
 func _add_hotel(lot: Dictionary, title: String, crew: Dictionary, build := {}) -> Dictionary:
 	var h := _make_hotel(lot, title, true)
+	var custom_sign := str(build.get("sign", "")).strip_edges()
+	if custom_sign != "":
+		h.sign = custom_sign
 	if h.bare:
 		h.wear = 0.0
-		h.sign = build.get("sign", lot.name)
-	else:  # 原老板的设备和评价一起接过来
+	else:  # 原老板的设备和评价一起接过来，新老板可以换店名
 		if not s.has("taken"):
 			s.taken = []
 		s.taken.append(int(lot.id))
@@ -572,7 +584,7 @@ func _make_hotel(lot: Dictionary, title: String, is_player: bool) -> Dictionary:
 		"owned": false, "price_months": PRICE_MONTHS, "jobs": [], "board": [], "flow": [], "tech": 0,
 		"loans": [],
 		"lift": bool(lot.get("lift", false)), "lift_days": 0, "lift_wear": 0.0, "lift_broken": 0, "build": {}, "foundation": int(lot.foundation), "broken": 0, "broken_days": 0, "neg_days": 0, "opened": int(s.day),
-		"receivables": [], "wages_due": 0.0, "util_due": 0.0, "reviews": [], "quotes": [],
+		"receivables": [], "wages_due": 0.0, "util_due": 0.0, "withhold_pay": false, "arrears": false, "wage_delays": 0, "arbitrations": 0, "reviews": [], "quotes": [],
 		"policy": {
 			"weekday": int(round(fair / 5.0) * 5), "weekend": int(round(fair * 1.05 / 5.0) * 5),
 			"surge": 10, "discount": 10, "overbook": 0, "cleaners": 0, "desk": 0, "maint": 1, "auto": true, "ota": 1, "member": 0, "pay": 1,
@@ -1748,6 +1760,8 @@ func _site(title: String, effect: String, left: float, days: int) -> Dictionary:
 
 ## 为什么现在不能开业；空字符串表示可以
 func open_blocker(h := player()) -> String:
+	if str(h.get("sign", "")).strip_edges() == "":
+		return "先给酒店起个名字"
 	if h.bare:
 		return "正在装修，完工才能开业" if int(h.reno) > 0 else "空楼要先装修才能开业"
 	if not has_min_staff(h):
@@ -2186,9 +2200,7 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	h.direct = clampf(direct + clampf(want - direct, -0.004, 0.003), 0.0, 0.5)
 	var age := day - int(h.opened) + 1
 	if age % 14 == 0:
-		_flow(h, 9.5, -float(h.wages_due), "发工资")
-		wallet(h).cash = int(round(float(wallet(h).cash) - float(h.wages_due)))
-		h.wages_due = 0.0
+		_payroll(h, day)
 	if age % 7 == 0:
 		_flow(h, 9.5, -float(h.util_due), "水电和杂费")
 		wallet(h).cash = int(round(float(wallet(h).cash) - float(h.util_due)))
@@ -2590,6 +2602,8 @@ func _apply_choice(h: Dictionary, e: Dictionary, choice: int) -> void:
 			_pay(h, 7000 if choice == 0 else 2500)
 			h.lift_wear = 15.0 if choice == 0 else 30.0
 			h.lift_broken = 0 if choice == 0 else 6
+		"arbitration":
+			_answer_arbitration(h, e, choice)
 		"quit":
 			if choice == 0:
 				_pay(h, 1800)
@@ -2617,6 +2631,24 @@ func _apply_choice(h: Dictionary, e: Dictionary, choice: int) -> void:
 			else:
 				h.open = false
 				_note(_tag(h) + "人手不足，酒店停业")
+
+
+func _answer_arbitration(h: Dictionary, e: Dictionary, choice: int) -> void:
+	var extra := float(e.due) * ARBITRATION_COMP
+	var result := "补发欠薪并支付 25% 经济补偿"
+	if choice != 0:
+		var lost := _rng(int(e.day), 670 + int(h.id)).randf() < 0.65
+		extra = float(e.due) * (0.5 if lost else 0.0) + (ARBITRATION_LEGAL if lost else ARBITRATION_LEGAL * 0.6)
+		result = "仲裁败诉，补发欠薪、50% 赔偿和律师费" if lost else "仲裁未支持额外赔偿，但仍要补发欠薪和律师费"
+		if lost:
+			h.mood = maxf(0.0, float(h.mood) - 5.0)
+	var owed := float(h.wages_due)
+	wallet(h).cash = int(round(float(wallet(h).cash) - owed - extra))
+	h.wk.other = float(h.wk.other) + extra  # 工资已按天计入成本，这里只把赔偿和律师费记成一次支出
+	h.wages_due = 0.0
+	h.withhold_pay = false
+	h.arrears = false
+	_note(_tag(h) + "劳动仲裁：%s，共付 ¥%s" % [result, money(owed + extra)])
 
 
 ## 有人辞职后低于最少配置：要么马上补人，要么停业
@@ -2853,6 +2885,8 @@ func _renew(h: Dictionary, rent: int, years: int) -> void:
 func _move_out(h: Dictionary) -> void:
 	s.co.cash = int(round(float(s.co.cash) + float(h.deposit) - float(h.wages_due) - float(h.util_due)))
 	h.wages_due = 0.0
+	h.withhold_pay = false
+	h.arrears = false
 	h.util_due = 0.0
 	h.deposit = 0
 	var where: String = LOTS[h.lot].area
@@ -2868,6 +2902,43 @@ func _move_out(h: Dictionary) -> void:
 
 # ---------- 员工心情 ----------
 
+## 主动决定这一期是否拖欠。只拖一次，下个发薪日恢复正常；发薪前可以撤销。
+func set_wage_delay(on: bool, h := player()) -> bool:
+	if h.managed or (on and float(h.wages_due) <= 0.0):
+		return false
+	h.withhold_pay = on
+	return true
+
+
+## 每两周一发。决定拖欠时钱留在公司，但欠款不会消失，员工可能申请劳动仲裁。
+func _payroll(h: Dictionary, day: int) -> void:
+	if not h.get("withhold_pay", false) or float(h.wages_due) <= 0.0:
+		_flow(h, 9.5, -float(h.wages_due), "发工资")
+		wallet(h).cash = int(round(float(wallet(h).cash) - float(h.wages_due)))
+		h.wages_due = 0.0
+		h.arrears = false
+		return
+	h.withhold_pay = false
+	h.arrears = true
+	h.wage_delays = int(h.get("wage_delays", 0)) + 1
+	h.mood = maxf(0.0, float(h.mood) - WITHHOLD_MOOD)
+	_note(_tag(h) + "拖欠本期工资 ¥%s，员工心情降到 %d" % [money(h.wages_due), int(h.mood)])
+	if h.player and _rng(day, 650 + int(h.id)).randf() < ARBITRATION_CHANCE:
+		_start_arbitration(h, day)
+
+
+func _start_arbitration(h: Dictionary, day: int) -> void:
+	h.arbitrations = int(h.get("arbitrations", 0)) + 1
+	var due := float(h.wages_due)
+	_push_event({
+		"kind": "arbitration", "hotel": int(h.id), "day": day, "t": 10.0 / 24.0, "due": due, "skip": 1,
+		"title": _tag(h) + "员工申请了劳动仲裁",
+		"text": "员工要求补发拖欠的工资 ¥%s，并支付经济补偿。主动和解要另付欠薪的 25%%；应诉可能只花律师费，也可能赔偿更多。" % money(due),
+		"options": ["补发并赔偿（约 ¥%s）" % money(due * (1.0 + ARBITRATION_COMP)), "应诉（结果不确定）"],
+		"need": [int(ceil(due * (1.0 + ARBITRATION_COMP))), 0],
+	})
+
+
 ## 现在的工资、福利、忙闲和店长，会让心情慢慢走到多少
 func mood_target(h: Dictionary) -> float:
 	var t: float = MOOD_OK + PAY_MOOD[h.policy.pay] - maxf(0.0, float(h.fatigue) - 35.0) * 0.6
@@ -2875,6 +2946,8 @@ func mood_target(h: Dictionary) -> float:
 		t += float(PERKS[k].mood)
 	if not h.mgr.is_empty():
 		t += (float(h.mgr.care) - 0.5) * 12.0
+	if h.get("arrears", false):
+		t -= 12.0  # 欠薪没结清前，员工不会马上当没事发生
 	return clampf(t, 0.0, 100.0)
 
 

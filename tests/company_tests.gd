@@ -52,7 +52,7 @@ func crew(sim, lot: int, mgr := true) -> Dictionary:
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood], [_renovation, _stars, _fame, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood, _wage_delay], [_renovation, _stars, _fame, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -141,6 +141,12 @@ func _two_kinds() -> void:
 	var h: Dictionary = a.player()
 	check(absf(h.wear - wear) < 0.01 and int(h.known_wear) == int(round(wear)), "查到的老化程度和接手后一样（%d%%）" % h.known_wear)
 	check(h.reviews.is_empty() and h.quotes.is_empty(), "停业过的店近 90 天没有旧评价")
+	check(a.expand_blocker(3, {"desk": 1, "cleaners": 2}, {"sign": "", "style": ""}) == "先给酒店起个名字", "签约前必须起店名")
+	check("装修风格" in a.expand_blocker(3, {"desk": 1, "cleaners": 2}, {"sign": "云栖小筑", "bare": true}), "空楼没选装修风格不能签约")
+	var named = Sim.new()
+	named.new_game(5)
+	named.choose_lot(4, crew(named, 4, false), {"sign": "站前新居"})
+	check(named.player().sign == "站前新居", "接手店也能换自己的店名")
 	var b = Sim.new()
 	b.new_game(5)
 	b.choose_lot(0, crew(b, 0, false))
@@ -665,6 +671,74 @@ func _mood() -> void:
 	check(int(h.policy.desk) == 0 and b.s.event.kind == "short" and "前台" in b.s.event.text, "唯一的前台走了，要马上补人或停业")
 	b.resolve(0)
 	check(int(h.policy.desk) == 1 and h.open, "加急补的是前台")
+
+
+## 拖欠工资：只拖一期，心情大降，有几率劳动仲裁，补发后恢复
+func _wage_delay() -> void:
+	print("— 拖欠工资")
+	# 种子 7：拖欠后员工申请了劳动仲裁
+	var a = start(7, 1, 900000)
+	var h: Dictionary = a.player()
+	run(a, 1)
+	check(h.wages_due > 0.0 and a.set_wage_delay(true) and h.withhold_pay, "发薪前可以决定拖欠本期工资")
+	check(a.set_wage_delay(false) and not h.withhold_pay, "发薪前可以撤销拖欠")
+	a.set_wage_delay(true)
+	var due := float(h.wages_due)
+	var mood0: float = h.mood
+	for i in 8:
+		if int(h.wage_delays) > 0 and str(a.s.event.get("kind", "")) == "arbitration":
+			break
+		var res: String = a.advance()
+		while res == "event" and str(a.s.event.get("kind", "")) != "arbitration":
+			res = a.resolve(Sim.default_choice(a.s.event) if a.s.event.kind in QUIET else 0)
+		if str(a.s.event.get("kind", "")) == "arbitration":
+			break
+	check(int(h.wage_delays) == 1 and h.arrears and not h.withhold_pay, "到发薪日不扣款，记一次拖欠")
+	check(h.wages_due >= due - 0.01, "欠薪留在账上：¥%s" % Sim.money(h.wages_due))
+	check(h.mood <= mood0 - 24.0, "拖欠一次心情大降：%.0f → %.0f" % [mood0, h.mood])
+	check(a.s.event.get("kind", "") == "arbitration" and a.s.event.get("due", 0) > 0, "员工可以申请劳动仲裁")
+	var target_owed: float = a.mood_target(h)
+	h.arrears = false
+	check(absf(a.mood_target(h) - target_owed - 12.0) < 0.01, "欠薪没结清前，心情恢复目标低 12")
+	h.arrears = true
+	if not a.s.event.is_empty():
+		var before: int = int(a.s.co.cash)
+		var owed := float(a.s.event.due)
+		var mood_before_pay: float = h.mood
+		a.answer(0)
+		check(h.wages_due == 0.0 and not h.arrears, "和解后欠薪结清")
+		check(before - int(a.s.co.cash) == int(round(owed * (1.0 + Sim.ARBITRATION_COMP))), "和解补发欠薪并多付 25% 补偿")
+		check(is_equal_approx(h.mood, mood_before_pay), "补发欠薪不会让心情瞬间回满")
+		a._mood_day(h, int(a.s.day))
+		check(h.mood > mood_before_pay and h.mood < mood0, "补发后心情一天天慢慢回到原本水平")
+	# 种子 5：没被申请仲裁，下个发薪日恢复正常并补发
+	var c = start(5, 1, 900000)
+	var hc: Dictionary = c.player()
+	run(c, 1)
+	c.set_wage_delay(true)
+	for i in 8:
+		if int(hc.wage_delays) > 0:
+			break
+		c.advance()
+		if not c.s.event.is_empty():
+			while not c.s.event.is_empty():
+				c.answer(Sim.default_choice(c.s.event) if c.s.event.kind in QUIET else 0)
+	check(int(hc.wage_delays) == 1 and hc.arrears, "这局拖欠没有被仲裁")
+	run(c, 2)
+	check(not hc.arrears and hc.wages_due < due, "下个发薪日恢复正常，欠薪补掉、不再算欠薪状态")
+	# 应诉：结果不确定，但至少补发欠薪和律师费
+	var b = start(6, 1, 900000)
+	var hb: Dictionary = b.player()
+	hb.arrears = true
+	hb.wages_due = 12000.0
+	hb.mood = 70.0
+	b.s.event = {}
+	b._start_arbitration(hb, int(b.s.day))
+	check(b.s.event.kind == "arbitration" and "劳动仲裁" in b.s.event.title and int(b.s.event.need[0]) == 15000, "员工申请劳动仲裁：和解要付 ¥15000")
+	var before2: int = int(b.s.co.cash)
+	b.answer(1)
+	var lost: int = before2 - int(b.s.co.cash)
+	check(hb.wages_due == 0.0 and not hb.arrears and lost >= 15000 and lost <= 23000, "应诉也要补发欠薪，另付律师费或赔偿：¥%d" % lost)
 
 
 func _gear() -> void:
