@@ -2,6 +2,8 @@
 看提示词：python3 art/style_photos.py show [风格]
 只生成新图：python3 art/style_photos.py new 风格 [种子]
 生成老化图：python3 art/style_photos.py old 风格 [种子]    先检查新图，老化图是从新图改出来的
+看设施的提示词：python3 art/style_photos.py showfac [风格]
+生成设施的图：python3 art/style_photos.py fac 风格 [种子]    五种设施，简装和奢华各一张；顶奢和度假村只有奢华的，招待所不出图
 已有的图会跳过。旧房间先存成 room_old_raw.png，再用 art/fade.py 和新图叠成 room_old.png。
 """
 import pathlib
@@ -97,6 +99,36 @@ def prompts(key):
     }
 
 
+# 设施：每种风格用自己的墙面、地面和颜色，简装小而便宜，奢华大而讲究
+FAC_LOOK = {
+    "clean": "white walls, light simple furniture, pale floor, a few green plants",
+    "nordic": "light wood, white surfaces, soft grey textiles, simple pendant lamps",
+    "loft": "exposed red brick, raw concrete, black steel frames, simple hanging bulbs",
+    "business": "grey stone, dark wood veneer, grey carpet or tiles, layered lighting",
+    "wood": "natural oak slats, linen, paper-style lamps, calm warm light",
+    "luxe": "pale marble, thin brass trim, velvet, designer lamps, indirect warm light",
+    "chinese": "dark wood lattice screens, pale stone, brass details, an ink-wash mountain landscape, indirect light",
+    "designer": "curved white plaster arches, one bold terracotta-coloured wall, terrazzo floor, sculptural lamps",
+    "grand": "book-matched dark marble, bronze, very high ceilings, fine art, flawless finishes",
+    "heritage": "carved dark timber, silk wall panels, grey brick, blue-and-white ceramics, warm silk lanterns",
+    "lakeside": "pale timber, linen, natural stone, full-height glass with a view of a calm lake",
+    "garden": "white walls, dark timber, round moon gate, a view of bamboo, scholar rocks and a pond",
+}
+FAC = {
+    "gym_basic": "A small, simple and inexpensive hotel gym: two treadmills, one exercise bike, a short rack of dumbbells, a mirror wall, black rubber floor mats.",
+    "gym_luxe": "A large and expensive hotel gym: a row of high-end treadmills, cable machines, a full free-weight area, a stretching zone with mats, tall mirrors, plenty of space.",
+    "laundry_basic": "A tiny, simple self-service guest laundry room in a hotel: one white front-loading washing machine, a small counter, one laundry basket.",
+    "laundry_luxe": "A spacious and expensive guest laundry lounge in a hotel: three large steel front-loading washers and dryers in a row, a folding counter, an ironing table, comfortable seats.",
+    "pool_basic": "A small, simple outdoor swimming pool of an inexpensive hotel in summer: a plain rectangular pool with blue tiles, a narrow paved deck, a few plain loungers and umbrellas, one tall lifeguard chair, low hotel wall behind it.",
+    "pool_luxe": "A large and expensive indoor heated swimming pool of a hotel: long still pool, underwater lights, a row of cushioned loungers with folded towels, high ceiling, tall windows.",
+    "breakfast_basic": "A small, simple hotel breakfast room: one short buffet counter with steamed buns, porridge, boiled eggs, fruit and a coffee machine, a few small tables and chairs.",
+    "breakfast_luxe": "A large and expensive hotel breakfast restaurant: a long buffet island with an open cooking station, fresh fruit, pastries, cold and hot dishes, elegant tables set with white tableware.",
+    "lounge_basic": "A small, simple hotel executive lounge: several armchairs with side tables, a counter with a coffee machine, cups and small cakes, quiet and tidy.",
+    "lounge_luxe": "A large and expensive hotel executive lounge: deep sofas and armchairs, a bar with bottles without labels and glasses, tiered trays of canapes, a private check-in desk, soft evening light.",
+}
+FAC_ROOM = "{what} In a Chinese building, decorated in the style of the hotel: {look}. Clean, freshly finished, nobody there. Interior and real estate photography, " + END
+
+
 def strip(path):
     """mflux 会把本机路径和用户名写进 PNG，仓库是公开的，只留画面本身"""
     data = path.read_bytes()
@@ -123,8 +155,30 @@ def make(kind, key, seed="1"):
         strip(to)
 
 
+def fac_prompts(key):
+    only_luxe = key in ["grand", "heritage", "lakeside", "garden"]
+    return {k: FAC_ROOM.format(what=v, look=FAC_LOOK[key]) for k, v in FAC.items() if not only_luxe or k.endswith("_luxe")}
+
+
+def make_fac(key, seed="1", *only):
+    out = HERE / "styles" / key
+    out.mkdir(parents=True, exist_ok=True)
+    for name, text in fac_prompts(key).items():
+        to = out / f"{name}.png"
+        if to.exists() or (only and name not in only):
+            continue
+        subprocess.run(["mflux-generate-krea2", "-m", "krea-2", "-q", "8", "--seed", seed, "--width", "1024", "--height", "768", "--output", str(to), "--prompt", text], check=True)
+        strip(to)
+
+
 if __name__ == "__main__":
-    if sys.argv[1] in ["new", "old"]:
+    if sys.argv[1] == "fac":
+        make_fac(*sys.argv[2:])
+    elif sys.argv[1] == "showfac":
+        for k in sys.argv[2:] or FAC_LOOK:
+            for name, text in fac_prompts(k).items():
+                print(f"[{k} / {name}]\n{text}\n")
+    elif sys.argv[1] in ["new", "old"]:
         make(*sys.argv[1:])
     else:
         for k in sys.argv[2:] or STYLES:

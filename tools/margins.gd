@@ -7,7 +7,7 @@ const Sim = preload("res://sim/sim.gd")
 const Chain = preload("res://tools/chain.gd")
 const WANT := [0.03, 0.03, 0.03, -0.01, 0.085, 0.20, 0.20]  # 报道区间的中间值
 const WHERE := {0: [0, 4], 1: [12, 13, 14], 6: [3, 10]}  # 有的档次只在这些地段有
-const PICK := ["", "hostel", "nordic", "business", "luxe", "grand", "garden"]
+const PICK := ["", "hostel", "loft", "business", "luxe", "grand", "garden"]
 
 
 func _init() -> void:

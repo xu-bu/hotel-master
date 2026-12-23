@@ -95,7 +95,7 @@ static func _care(sim, h: Dictionary, st: Dictionary) -> void:
 		h.mult = clampf(float(h.mult) + (0.04 if rec.occ > 0.85 else (-0.04 if rec.occ < 0.68 else 0.0)), 0.75, 1.4)
 	h.policy.weekday = int(minf(sim.fair_price(h) * h.mult, sim.cap_of(h)))
 	h.policy.weekend = int(minf(sim.fair_price(h) * h.mult * 1.05, sim.cap_of(h)))
-	h.policy.overbook = 5
+	h.policy.overbook = int(h.rooms) / 20
 	if h.fatigue > 60 and sim.staff("cleaners", h) + sim.hiring("cleaners", h) < Sim.min_cleaners(h) + 2:
 		sim.hire("cleaners", h)
 	elif h.fatigue < 3 and sim.staff("cleaners", h) > Sim.min_cleaners(h):

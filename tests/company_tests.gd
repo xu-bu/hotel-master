@@ -69,7 +69,7 @@ func crew(sim, lot: int, mgr := true) -> Dictionary:
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood, _wage_delay, _people, _bonds, _short_staff, _mood_tiers, _mgr_traits], [_renovation, _reopen, _stars, _fame, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here, _no_room, _shut_now, _kiosk_wear], [_manager_tiers, _managers, _gear, _facilities, _managed, _mood, _wage_delay, _people, _bonds, _romance, _mood_why, _short_staff, _mood_tiers, _mgr_traits], [_renovation, _reopen, _kit, _stars, _fame, _lure, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -142,6 +142,146 @@ func _companies() -> void:
 
 
 ## 接手的店：转让费、旧评价、签约前检查。空楼：起名、装修、免租期
+## 人数不够时当场关门：没到店的客人今天不来了，已经住下的住完这一晚
+func _shut_now() -> void:
+	print("— 当场停业")
+	for act in ["辞退", "调走", "关门后重算"]:
+		var a = start(5, 0, 900000)
+		run(a, 14)
+		a.s.co.cash = 900000
+		check(a.expand(6, crew(a, 6)), "%s：再开一家店" % act) if act == "调走" else null
+		a.s.sel = int(a.own()[0].id)
+		var h: Dictionary = a.player()
+		while int(h.policy.cleaners) > Sim.min_cleaners(h):
+			a.fire("cleaners", h)
+		a.begin_day()
+		a.s.clock = 0.7
+		a.s.event = {}
+		a.s.queue = []
+		for o in a.own():  # 另一家店今天的收入不算进来
+			if o != h:
+				o.flow = []
+		var live: float = a.live_cash(h)
+		var on: int = h.board.filter(func(b): return a.room_state(b) == "on").size()
+		var later: int = h.board.filter(func(b): return float(b["in"]) > 0.7).size()
+		var nights: float = h.wk.nights
+		var cost := 0
+		if act == "调走":
+			a.move_staff(int(h.team.cleaners[0].id), a.own()[1])
+		else:
+			a.fire("cleaners", h)
+			cost = Sim.FIRE_COST
+		check(not h.open and later > 0 and h.wk.nights == nights - later, "%s后马上停业，还没到的 %d 位客人不来了" % [act, later])
+		check(absf(a.live_cash(h) - live + cost) < 2.0, "此刻的现金没有突然变（除了遣散费）")
+		var before: float = a.live_cash(h)
+		a.s.clock = 0.98
+		check(h.board.filter(func(b): return a.room_state(b) == "on").size() == on and h.flow.all(func(f): return int(f.room) < 0 or float(f.t) <= 0.7) and a.live_cash(h) <= before + 1.0, "关门后到半夜，房费不再进账，已经住下的 %d 位照住" % on)
+		check(int(h.occupied) == on and h.wk.revenue >= 0.0 and h.wk.business + h.wk.family == h.wk.nights, "账本里的间夜也跟着减")
+		a.end_day()
+		a.begin_day()
+		check(int(h.wk.days[-1].sold) == 0, "第二天一位客人都没有")
+
+
+## 自助入住机：越用越旧，会坏，太旧只能换
+func _kiosk_wear() -> void:
+	print("— 自助入住机折旧")
+	var a = start(5, 0, 900000)
+	var h: Dictionary = a.player()
+	run(a, 26)
+	var half := float(h.kiosk_wear)
+	check(half > 5.0 and half < 20.0, "用半年老化 %.1f%%，大约能用 %.1f 年" % [half, 50.0 / half])
+	h.kiosk_broken = true
+	check(Sim.min_desk(h) == 1 and Sim.full_desk(h) == 3 and Sim.has_min_staff(h) and Sim.overtime(h), "机器坏了不停业，但一名前台要加班")
+	a.s.co.cash = 500000
+	check(a.fix_kiosk(h) and int(a.s.co.cash) == 500000 - Sim.KIOSK_FIX and Sim.full_desk(h) == 1 and not a.fix_kiosk(h), "花 ¥800 当场修好，没坏不能修")
+	h.kiosk_wear = 100.0
+	h.wear = 0.0
+	h.fatigue = 0.0
+	h.kiosk_broken = false
+	a.s.event = {}
+	a._maybe_event(h, int(a.s.day), 200, 0, a._rng(1, 1))
+	check(h.kiosk_broken and a.s.event.kind == "kiosk" and "只能换新" in a.s.event.text and not a.fix_kiosk(h), "用到头了就坏，修不好：%s" % a.s.event.get("text", ""))
+	a.answer(0)
+	check(a.has_job("kiosk", h) and h.kiosk_broken, "换新的要等 3 天，这几天还是坏的")
+	a.s.clock = 0.0
+	run(a, 1)
+	check(not h.kiosk_broken and float(h.kiosk_wear) < 2.0, "装好后是新的")
+
+
+## 客人到店没房：写明是超售还是没打扫出来；预测的误差范围要能盖住大多数日子
+func _no_room() -> void:
+	print("— 到店没房")
+	var a = start(5, 0)
+	var h: Dictionary = a.player()
+	a.begin_day()
+	h.policy.weekday = 90  # 便宜到天天订满
+	h.policy.weekend = 90
+	var most := {}
+	for n in [0, 1]:
+		h.policy.overbook = n
+		var full := 0
+		for i in 14:
+			h.wk = a._blank_week()
+			h.dirty = 0
+			a._simulate_day()
+			full = maxi(full, int(h.wk.nights + h.wk.walked + h.wk.noshow))
+			a.s.event = {}
+			a.s.queue = []
+		most[n] = full
+	check(most[0] == 10 and most[1] == 11, "10 间房，超售 0 间最多接 %d 个预订，超售 1 间最多接 %d 个" % [most[0], most[1]])
+	# [订了几间协议客（都会来）, 昨晚住过几间, 保洁人数, 超售算几位, 一共几位没房, 说明里要有, 不能有]
+	for x in [[11, 0, 2, 1, 1, "超售多接了 1 个预订", "没打扫出来"], [10, 10, 0, 0, 6, "有 6 间房没打扫出来：昨晚住过和没扫完的要打扫 10 间，0 名客房员工最多打扫 4 间，人手不够", "超售多接"], [11, 10, 0, 1, 7, "超售多接了 1 个预订，还有 6 间房没打扫出来", "都打扫好了"]]:
+		h.wk = a._blank_week()
+		h.dirty = x[1]
+		h.fatigue = 0.0
+		h.policy.cleaners = x[2]
+		h.team.cleaners = h.team.cleaners.slice(0, x[2])
+		a.s.event = {}
+		a.s.queue = []
+		a._hotel_day(h, int(a.s.day), 200, {"business": 0, "family": 0, "corp": x[0]}, a._rng(1, 1))
+		var e: Dictionary = a.s.event
+		check(int(h.wk.walked) == x[4] and int(h.wk.oversold) == x[3] and e.get("kind", "") == "walk" and x[5] in e.text and not x[6] in e.text, "%d 位没房，%s" % [h.wk.walked, e.get("text", "没有弹出来")])
+	# [疲劳, 要打扫几间, 说明里要有, 不能有]，2 名客房员工最多打扫 26 间
+	h.policy.cleaners = 2
+	set_mood(a, h, 60.0)
+	for x in [[100.0, 20, "人手够，但干得慢：客房员工太累（疲劳 100，慢 45%）", "人手不够"], [100.0, 30, "人手不够。干得也慢：客房员工太累", "人手够"], [0.0, 30, "人手不够", "干得"]]:
+		h.wk = a._blank_week()
+		h.fatigue = x[0]
+		h.dirty = x[1]
+		a.s.event = {}
+		a.s.queue = []
+		a._hotel_day(h, int(a.s.day), 200, {"business": 0, "family": 0, "corp": 10}, a._rng(1, 1))
+		var text: String = a.s.event.get("text", "没有弹出来")
+		check(x[2] in text and not x[3] in text, text)
+		check(int(h.wk.late) == 0 or "打扫" in h.wk.late_why or "干得慢" in h.wk.late_why, "没按时打扫好也写原因：%s" % h.wk.late_why)
+	set_mood(a, h, 10.0)
+	h.fatigue = 0.0
+	h.dirty = 24
+	a.s.event = {}
+	a._hotel_day(h, int(a.s.day), 200, {"business": 0, "family": 0, "corp": 10}, a._rng(1, 1))
+	check("人手够，但干得慢：客房员工心情差（慢 25%）" in a.s.event.get("text", ""), "心情 10，打扫慢 25%%：%s" % a.s.event.get("text", ""))
+	check([60.0, 45.0, 30.0, 0.0].map(func(m): return snappedf(Sim.sad_slow([{"mood": m}]), 0.001)) == [0.0, 0.075, 0.15, 0.3] and Sim.sad_slow([]) == 0.0, "心情越差打扫越慢：60 不慢，45 慢 7.5%，30 慢 15%，0 慢 30%")
+	var hit := 0
+	var days := 0
+	for lot in [0, 4]:
+		a = start(5, lot, 900000)
+		for i in 150:
+			h = a.player()
+			var day := int(a.s.day)
+			var f: Dictionary = a.forecast(h, day, a.price_on(h, day))
+			a.begin_day()
+			a.end_day()
+			while not a.s.event.is_empty():
+				a.answer(Sim.default_choice(a.s.event) if a.s.event.kind in QUIET else 0)
+			var last: Array = h.wk.days if not h.wk.days.is_empty() else h.report.week.days
+			if int(last[-1].day) != day or not h.open:
+				continue
+			var occ := minf(1.0, float(last[-1].sold) / Sim.sellable(h))
+			days += 1
+			hit += 1 if occ >= f.low - 0.001 and occ <= f.high + 0.001 else 0
+	check(days > 200 and hit > days * 0.8, "预测的误差范围盖住了 %d%% 的日子（%d 天）" % [100 * hit / maxi(1, days), days])
+
+
 func _two_kinds() -> void:
 	print("— 接手和空楼")
 	var fees: Array = Sim.LOTS.map(func(l): return Sim.takeover_fee(l))
@@ -275,7 +415,7 @@ func _fame() -> void:
 	run(a, 1)
 	check(float(h.fame) > 1.0 and a.ad_blocker(h, "boost") == "", "笔记发完，人气涨到 %.1f，可以买流量" % h.fame)
 	var shabby = start(3, 0, 100000)
-	check(Sim.ad_gain(shabby.player(), "blogger") < Sim.ad_gain(h, "blogger") / 5.0, "破旧的店做推广几乎没用")
+	check(Sim.ad_gain(shabby.player(), "blogger") > 5.0, "破旧的店照片修一修，推广也能涨人气")
 	var fresh: float = Sim.ad_gain(h, "blogger")
 	var cond: float = h.cond
 	h.cond = 60.0
@@ -340,6 +480,66 @@ func _fame() -> void:
 	check(out[1][0] > out[0][0] * 1.2, "按地段上限卖，红了以后每周多赚：¥%d → ¥%d" % [out[0][0], out[1][0]])
 	check(out[1][1] > out[0][1] + 0.3, "比地段上限再高 15%%，没红只有 %d%%，红了有 %d%%" % [out[0][1] * 100, out[1][1] * 100])
 	check(out[1][2] < out[0][2] and out[1][3] > out[0][3] * 1.3, "代价：评分 %.2f → %.2f，房间多旧 %.1f → %.1f" % [out[0][2], out[1][2], out[0][3], out[1][3]])
+
+
+## 低于简装的店推广：客人变多，但多半觉得上当，评分很快往下掉；简装以上不受影响
+func _lure() -> void:
+	print("— 低于简装的店推广")
+	for x in [[0, "", "破旧"], [12, "hostel", "廉价"], [0, "clean", "简装"]]:
+		var got := []
+		for push in [false, true]:
+			var sum := [0.0, 0.0, 0.0, 0.0]
+			for sd in 8:
+				var a = _photogenic(sd, x[1]) if x[1] != "" else start(sd, 0, 300000)
+				var h: Dictionary = a.player()
+				if x[1] != "":
+					h.lot = x[0]
+					h.grade = int(Sim.STYLES[x[1]].tier)
+				h.policy.weekday = int(a.fair_price(h) * (1.2 if x[1] == "hostel" else 1.0))  # 廉价店本来就快满了，卖贵一点才看得出客人变多
+				h.policy.weekend = h.policy.weekday
+				run(a, 4)
+				var before: float = a.rating(h)
+				for w in 6:
+					a.s.co.cash += 10000
+					if push:
+						for k in Sim.ADS:
+							a.advertise(k)
+					run(a, 1)
+					if w in [1, 2]:  # 评分还没掉下来的那两周
+						sum[0] += h.hist[-1].occ / 16.0
+				sum[1] += (a.rating(h) - before) / 8.0
+				sum[2] += a.rating(h) / 8.0
+				sum[3] += h.fame / 8.0
+			got.append(sum)
+		var drop: float = got[0][2] - got[1][2]
+		var text := "%s店推广：第二三周入住 %d%% → %d%%，六周后评分 %.2f → %.2f" % [x[2], got[0][0] * 100, got[1][0] * 100, got[0][2], got[1][2]]
+		# 廉价店平时评分高，一掉分熟客就少了，入住不一定涨；破旧店本来分就低，入住会涨
+		check((x[2] == "廉价" or got[1][0] > got[0][0] + 0.01) and drop > 0.8 if x[2] != "简装" else absf(drop) < 0.1, text)
+	# 只算评价：多带来的客人八成一星，本来就会来的客人照常打分
+	var g = start(1, 0, 300000)
+	var h: Dictionary = g.player()
+	h.cond = 98.0
+	h.grade = 1
+	h.style = "hostel"
+	h.wear = 0.0
+	var ones := []
+	var rest := []
+	var pull := []
+	for fame in [0.0, 60.0]:
+		h.fame = fame
+		h.reviews = []
+		var share: float = g.lure(h) / (1.0 + g.lure(h))
+		pull.append(g._utility(h, "family", 100.0, false))
+		var r := RandomNumberGenerator.new()
+		r.seed = 5
+		h.wk.complaints = {}
+		g._reviews(h, int(g.s.day), int(g.fair_price(h)), {"business": 2000, "family": 2000}, 0, r)
+		var tricked := int(h.wk.complaints.get("lure", 0))
+		ones.append([tricked / 4000.0, share * 0.8])
+		rest.append([(float(h.reviews[0][1]) - tricked) / (int(h.reviews[0][2]) - tricked), (int(h.reviews[0][2]) - tricked) / (4000.0 - tricked)])
+	check(pull[1] > pull[0] + 0.2, "评分一样时，推广过的廉价店来的人更多")
+	check(ones[0][0] == 0.0 and ones[1][1] > 0.2 and absf(ones[1][0] - ones[1][1]) < 0.03, "多带来的客人八成留一星：占全部客人 %.1f%%（应为 %.1f%%）" % [ones[1][0] * 100, ones[1][1] * 100])
+	check(absf(rest[0][0] - rest[1][0]) < 0.1 and absf(rest[0][1] - rest[1][1]) < 0.03, "其他客人照常打分：平均 %.2f → %.2f，写评价的比例 %d%% → %d%%" % [rest[0][0], rest[1][0], rest[0][1] * 100, rest[1][1] * 100])
 
 
 ## 西湖边一家刚装修好、已经开业的店
@@ -642,11 +842,21 @@ func _renovation() -> void:
 	check(Sim.TIERS[0].points < Sim.TIERS[1].points and Sim.TIERS[1].points < Sim.TIERS[2].points and Sim.TIERS[1].cond < Sim.TIERS[2].cond, "廉价在破旧和简装之间")
 	var lot8: Dictionary = {"rooms": 20, "lot": 8}
 	check(Sim.new().renovation_cost(lot8, "hostel") * 4 == Sim.new().renovation_cost(lot8, "clean"), "廉价的装修费是最便宜简装的四分之一")
+	# 不能降档：每一档都只能装同档或更高档
+	var c = start(2, 12, 30000000)
+	var h2: Dictionary = c.player()
+	for now in 6:
+		h2.grade = now
+		check(Sim.STYLES.keys().all(func(k): return int(Sim.STYLES[k].tier) == 6 or (Sim.style_blocker(h2, k) == "") == (int(Sim.STYLES[k].tier) >= now)), "现在是%s：低一档的都不能装，同档和更高档可以" % Sim.TIERS[now].name)
+	check(int(Sim.STYLES.nordic.tier) == 3 and Sim.LOTS.all(func(x): return not x.has("style") or int(Sim.STYLES[x.style].tier) == 2), "北欧简约是中档；要转让的店还是破旧或简装")
+	h2.grade = 3
+	var had := int(c.s.co.cash)
+	check(not c.renovate(h2, "hostel") and not c.renovate(h2, "clean") and int(c.s.co.cash) == had and "中档" in Sim.style_blocker(h2, "clean") and c.renovate(h2, "wood"), "中档不能装回廉价或简装，不扣钱；同档换风格可以")
 	var b = start(2, 1, 900000)
 	var h1: Dictionary = b.player()
 	var at := func(tier: int) -> float:
 		h1.grade = tier
-		h1.style = {0: "", 1: "hostel", 2: "nordic", 3: "business", 4: "luxe", 5: "grand"}[tier]
+		h1.style = {0: "", 1: "hostel", 2: "clean", 3: "business", 4: "luxe", 5: "grand"}[tier]
 		return b._utility(h1, "business", 330.0, false) + b._utility(h1, "family", 330.0, false)
 	for i in range(2, 6):
 		check(at.call(i) > at.call(i - 1), "同样卖 ¥330，%s比低一档更吸引客人" % Sim.TIERS[i].name)
@@ -741,6 +951,7 @@ func _mood() -> void:
 				h.fatigue = 75.0 if kind == "bad" else minf(h.fatigue, 40.0)
 				h.policy.cleaners = 2
 				h.policy.desk = 1
+				h.bond_day = 99999  # 这里只看工资和福利，不要员工关系
 				a.open_hotel()
 				var res: String = a.advance()
 				while res == "event":
@@ -884,7 +1095,7 @@ func _people() -> void:
 	for i in 3:
 		trio[i].grit = [1, 0, -1][i]
 	set_mood(a, h, 60.0)
-	a._cheer(h, -10.0)
+	a._cheer(h, -10.0, "测试")
 	check(trio.map(func(p): return p.mood) == [55.0, 50.0, 45.0], "同一件事，扛得住的掉 5，普通人掉 10，玻璃心掉 15")
 	var target: float = a.mood_target(h)
 	set_mood(a, h, target - 30.0)
@@ -899,6 +1110,7 @@ func _people() -> void:
 	check(list.size() == 3 and var_to_str(list) == var_to_str(a.applicants("cleaners")), "每周有三个人应聘，同一周不会变")
 	a.hire("cleaners", h, list[0])
 	check(a.applicants("cleaners").size() == 2, "招走一个，还剩两个可选")
+	check(a.applicants("cleaners", {"team": {"cleaners": []}, "jobs": [], "id": 0, "rooms": 64, "floors": 8, "kiosk": true}).size() > 5, "大店来应聘的人更多，一周就能招齐")
 	a.s.event = {}
 	for i in 3:
 		a.begin_day()
@@ -966,7 +1178,7 @@ func _mgr_traits() -> void:
 			a.s.bonds = []
 			a.s.news = []
 			a._bond_day(i)
-			bad += 1 if a.s.news.any(func(t): return "闹矛盾" in t) else 0
+			bad += 1 if a.s.news.any(func(t): return "闹矛盾，" in t) else 0
 		feuds[v] = bad
 	check(feuds[1] in range(75, 126) and feuds[0] in range(170, 231) and feuds[-1] in range(275, 326), "400 次里闹矛盾：会调解 %d，普通 %d，偏心 %d" % [feuds[1], feuds[0], feuds[-1]])
 	var clean := {}
@@ -1127,7 +1339,19 @@ func _bonds() -> void:
 	a._bond(h, x, y, -1, int(a.s.day))
 	var e: Dictionary = a.s.event
 	check(e.kind == "feud" and e.acts == ["move", "fire", "none"] and Sim.default_choice(e) == 2 and x.name in e.title and y.name in e.title, "闹矛盾会弹出来：%s｜%s" % [e.title, "｜".join(e.options)])
-	check(a.mood_goal(h, x) == base - 20.0 and a.mood_goal(h, y) == base - 20.0 and a.mood_goal(h, h.team.cleaners[2]) == base, "有矛盾的两个人心情目标低 20，别人不受影响")
+	var third: Dictionary = h.team.cleaners[2]
+	check(a.mood_goal(h, x) == 0.0 and a.mood_goal(h, y) == 0.0 and a.mood_goal(h, third) == base, "有矛盾的两个人心情会一直掉到底，别人不受影响")
+	set_mood(a, h, base)
+	y.grit = -1
+	var falls: Array = []
+	for i in 40:
+		a._mood_day(h, 5000 + i)
+		if i % 10 == 9:
+			falls.append([int(round(x.mood)), int(round(y.mood)), int(round(third.mood))])
+	check(absf(x.mood - (base - 40.0)) < 0.01 and absf(y.mood - maxf(0.0, base - 60.0)) < 0.01 and absf(third.mood - base) < 0.01, "只要还在一起就每天掉，不会停；玻璃心掉得更快。每 10 天（普通、玻璃心、旁人）：%s" % [falls])
+	y.grit = 0
+	a.s.event = e.duplicate(true)
+	a.s.queue = []
 	a.answer(2)
 	check(a.warnings().any(func(t): return "有矛盾" in t) and a.s.bonds.size() == 1, "先不管，矛盾还在，会一直提醒")
 	a.s.event = e.duplicate(true)
@@ -1135,7 +1359,12 @@ func _bonds() -> void:
 	a.answer(0)
 	check(a.staff("cleaners", h) == n[0] - 1 and a.staff("cleaners", o) == n[1] + 1 and o.team.cleaners.any(func(p): return int(p.id) == int(e.who)), "调去别的店：这边少一个，那边多一个，还是同一个人")
 	check(a.mood_goal(h, x) == base and not a.warnings().any(func(t): return "有矛盾" in t), "分开以后，矛盾不再影响心情")
-	check(a.move_staff(int(e.who), h) and a.mood_goal(h, x) == base - 20.0, "调回来又会吵")
+	var low: float = x.mood
+	a._mood_day(h, 6000)
+	check(absf(x.mood - low - 0.8) < 0.01, "分开以后心情每天慢慢回升")
+	a.s.event = {}
+	a.s.queue = []
+	check(a.move_staff(int(e.who), h) and a.mood_goal(h, x) == 0.0, "调回来又会吵")
 	var at: Dictionary = a.find_person(int(e.who))
 	a.fire("cleaners", h, at.i)
 	check(a.s.bonds.is_empty() and a.mood_goal(h, x) == base, "辞退一个，矛盾就没了")
@@ -1173,7 +1402,7 @@ func _bonds() -> void:
 	a._bond(h, x, z, -1, 0)
 	a._bond(h, x, w, 1, 0)
 	base = a.mood_target(h)
-	check(a.bonds_of(h, x).size() == 2 and a.mood_goal(h, x) == base - 8.0 and a.mood_goal(h, z) == base - 20.0 and a.mood_goal(h, w) == base + 12.0, "和 A 有矛盾，同时和 B 要好：心情目标 −20 再 +12")
+	check(a.bonds_of(h, x).size() == 2 and a.mood_goal(h, x) == 0.0 and a.mood_goal(h, z) == 0.0 and a.mood_goal(h, w) == base + 12.0, "可以和 A 有矛盾，同时和 B 要好；有矛盾就一直掉")
 	a.s.bonds = []
 	h.bond_day = -1
 	for i in 1500:
@@ -1191,6 +1420,149 @@ func _bonds() -> void:
 	a.s.bonds = []
 	a._bond(h, h.team.cleaners[0], h.team.cleaners[1], -1, int(a.s.day))
 	check(a.s.event.is_empty() and a.s.bonds.is_empty() and a.staff("cleaners", h) == count, "有店长的店，店长换掉一个人，不用玩家管")
+
+
+## 办公室恋爱和员工性别
+func _romance() -> void:
+	print("— 办公室恋爱")
+	var a = start(9, 0, 900000)
+	run(a, 4)
+	a.expand(1, crew(a, 1))
+	run(a, 2)
+	midday(a)
+	traits(a)
+	a.s.bonds = []
+	a.s.event = {}
+	a.s.queue = []
+	var h: Dictionary = a.own()[0]
+	var o: Dictionary = a.own()[1]
+	for i in 3:
+		a._add_staff(h, "cleaners", 1)
+	traits(a)
+	var sexes := {}
+	for i in 200:
+		var one: Dictionary = a._person("desk")
+		sexes[one.sex] = int(sexes.get(one.sex, 0)) + 1
+		if Sim.GIVEN.find(one.name.right(2)) % 2 != (1 if one.sex == "男" else 0):
+			check(false, "%s的性别和名字对不上" % one.name)
+	check(sexes["男"] > 70 and sexes["女"] > 70, "男女都有：%s" % sexes)
+	var x: Dictionary = h.team.cleaners[0]
+	var y: Dictionary = h.team.cleaners[1]
+	var z: Dictionary = h.team.cleaners[2]
+	x.sex = "女"
+	y.sex = "男"
+	z.sex = "男"
+	check(a.can_love(x, y) and not a.can_love(y, z), "一男一女才会谈恋爱")
+	var base: float = a.mood_target(h)
+	a._bond(h, x, y, Sim.LOVE, int(a.s.day))
+	check(a.s.event.is_empty() and a.mood_goal(h, x) == minf(100.0, base + Sim.LOVE_MOOD) and a.mood_goal(h, y) == a.mood_goal(h, x) and a.s.news.any(func(n): return "谈恋爱" in n), "恋爱：两个人心情目标都高 %d，不用做决定" % int(Sim.LOVE_MOOD))
+	check(not a.can_love(x, z), "已经有对象的人不会再谈一个")
+	# 分手：变成闹矛盾
+	var days := 0
+	while a.bond_kind(x, y) == Sim.LOVE and days < 5000:
+		days += 1
+		h.bond_day = 99999
+		a._bond_day(7000 + days)
+	check(a.bond_kind(x, y) == -1 and a.s.event.kind == "feud" and "分手了" in a.s.event.title and a.mood_goal(h, x) == 0.0, "谈了 %d 天后分手，变成闹矛盾：%s" % [days, a.s.event.title])
+	a.s.event = {}
+	var spans: Array = []
+	for i in 300:
+		a.s.bonds = [{"a": int(x.id), "b": int(y.id), "kind": Sim.LOVE}]
+		days = 0
+		while a.bond_kind(x, y) == Sim.LOVE and days < 5000:
+			days += 1
+			a._bond_day(i * 5000 + days)
+		spans.append(days)
+		a.s.event = {}
+		a.s.queue = []
+	var mean: float = spans.reduce(func(t, d): return t + d, 0.0) / spans.size()
+	check(mean > 140.0 and mean < 220.0, "平均 %d 天分手" % int(mean))
+	# 调走恋人：留下的和调走的都难过
+	a.s.bonds = [{"a": int(x.id), "b": int(y.id), "kind": Sim.LOVE}]
+	set_mood(a, h, 70.0)
+	a.move_staff(int(y.id), o)
+	check(a.s.bonds.is_empty() and x.mood == 60.0 and y.mood == 60.0, "把恋人调走，两个人心情都掉 10")
+	check(a.mood_why(h, x).bad.any(func(t): return "和恋人分开了" in t), "名单里写明难过的原因")
+	# 随机出现的比例
+	var kinds := {-1: 0, 1: 0, Sim.LOVE: 0}
+	h.bond_day = -1
+	o.bond_day = 99999
+	for i in 9000:
+		a.s.bonds = []
+		a.s.event = {}
+		a._bond_day(i)
+		for b in a.s.bonds:
+			kinds[int(b.kind)] += 1
+	var all: int = kinds.values().reduce(func(t, n): return t + n)
+	check(absf(float(kinds[Sim.LOVE]) / all - 0.15) < 0.06, "员工关系里：矛盾 %d，其乐融融 %d，恋爱 %d" % [kinds[-1], kinds[1], kinds[Sim.LOVE]])
+
+
+## 名单里写的心情原因，加起来要等于真正的心情目标
+func _mood_why() -> void:
+	print("— 心情为什么好、为什么不好")
+	var a = start(12, 0, 900000)
+	run(a, 3)
+	midday(a)
+	var h: Dictionary = a.player()
+	traits(a)
+	a.s.bonds = []
+	h.mgr = {}
+	h.perks = ["meal"]
+	h.policy.pay = 0
+	h.fatigue = 60.0
+	var x: Dictionary = h.team.cleaners[0]
+	x.log = []
+	x.mood = 70.0
+	var why: Dictionary = a.mood_why(h, x)
+	check("员工餐 +6" in why.good and "工资低 10% −14" in why.bad and "太累，疲劳 60 −15" in why.bad, "写明每个原因：%s｜%s" % ["，".join(why.good), "，".join(why.bad)])
+	var sum := Sim.MOOD_OK
+	for part in a.mood_parts(h):
+		sum += float(part[1])
+	check(absf(sum - a.mood_target(h)) < 0.01 and "掉到 %d" % int(round(sum)) in why.trend, "原因加起来就是心情目标：%s" % why.trend)
+	var y: Dictionary = h.team.desk[0]
+	a._bond(h, x, y, -1, int(a.s.day))
+	why = a.mood_why(h, x)
+	check(why.bad.any(func(t): return "和%s闹矛盾，每天 −1" % y.name == t) and "直到和%s分开" % y.name in why.trend, "闹矛盾写明和谁、每天掉多少")
+	a.s.bonds = []
+	a._cheer(h, -30.0, "被拖欠工资")
+	check(a.mood_why(h, x).bad.has("今天被拖欠工资 −30"), "突然掉的心情也写明原因")
+	a.s.day = int(a.s.day) + Sim.FEEL_DAYS
+	check(not a.mood_why(h, x).bad.any(func(t): return "拖欠" in t), "过了 %d 天不再显示" % Sim.FEEL_DAYS)
+
+
+## 一次性用品：只有破旧和廉价能选
+func _kit() -> void:
+	print("— 一次性用品")
+	var a = start(5, 0, 900000)
+	run(a, 2)
+	midday(a)
+	var h: Dictionary = a.player()
+	check(int(h.grade) == 0 and Sim.can_skip_kit(h) and Sim.gives_kit(h) and Sim.supply_of(h) == 42 and Sim.kit_score(h) == 0.0, "破旧店原来就送，每间夜 42 元")
+	a.set_kit(false)
+	check(Sim.supply_of(h) == 42 - Sim.KIT_COST and is_equal_approx(Sim.kit_score(h), -Sim.KIT_SCORE), "破旧店改成客人自带：每间夜省 %d，每条评价低 %.1f" % [Sim.KIT_COST, Sim.KIT_SCORE])
+	h.reno = 1
+	h.reno_kind = "hostel"
+	a._reno_day(h)
+	check(int(h.grade) == 1 and not Sim.gives_kit(h) and Sim.supply_of(h) == 22 and Sim.kit_score(h) == 0.0, "廉价店原来就不送，每间夜 22 元")
+	a.set_kit(true)
+	check(Sim.supply_of(h) == 22 + Sim.KIT_COST and is_equal_approx(Sim.kit_score(h), Sim.KIT_SCORE), "廉价店改成送：每间夜多花 %d，每条评价高 %.1f" % [Sim.KIT_COST, Sim.KIT_SCORE])
+	a.set_kit(false)
+	h.reno = 1
+	h.reno_kind = "clean"
+	a._reno_day(h)
+	a.set_kit(false)
+	check(not Sim.can_skip_kit(h) and Sim.gives_kit(h) and Sim.supply_of(h) == 42 and Sim.kit_score(h) == 0.0, "升到简装以后一定送，不能选")
+	# 同一局里只差这一个选择
+	var out := {}
+	for on in [true, false]:
+		var b = start(5, 0, 900000)
+		b.set_kit(on)
+		run(b, 12)
+		var w := {"nights": 0.0, "supplies": 0.0}
+		for rec in b.player().hist:
+			w.nights += float(rec.revenue) / maxf(1.0, float(rec.adr))
+		out[on] = [b.rating(b.player()), int(w.nights)]
+	check(out[true][0] > out[false][0], "12 周后评分：送 %.2f，客人自带 %.2f" % [out[true][0], out[false][0]])
 
 
 func _gear() -> void:
@@ -1226,6 +1598,83 @@ func _gear() -> void:
 			t += g.rating(g.player()) / 10.0
 		score[on] = t
 	check(score[true] > score[false] + 0.05, "装了床垫、空调和隔音窗，评分 %.2f → %.2f" % [score[false], score[true]])
+
+
+## 五种设施：造价、每周开销、合理价和客人；档次自带的不重复算；到寿命就关
+func _facilities() -> void:
+	print("— 酒店设施")
+	var shabby = start(2, 0, 900000)
+	check(shabby.fac_blocker(shabby.player(), "gym", "basic") != "" and not shabby.build_fac("gym", "basic"), "破旧的店要先装修，才能加设施")
+	shabby.player().merge({"style": "hostel", "grade": 1}, true)
+	check(shabby.fac_blocker(shabby.player(), "gym", "basic") == "简装以上的店才能加设施", "廉价的店也不能加设施")
+	var a = start(2, 1, 9000000)
+	run(a, 2)
+	midday(a)
+	var h: Dictionary = a.player()
+	var cash := int(a.s.co.cash)
+	var fair: float = a.fair_price(h)
+	check(Sim.fac_cost(h, "gym", "basic") == 80000 and a.build_fac("gym", "basic") and int(a.s.co.cash) == cash - 80000, "修简装健身房花 ¥80,000")
+	check(not a.build_fac("laundry", "basic"), "一次只能修一种")
+	run(a, 3)
+	check(Sim.fac_level(h, "gym") == "basic" and absf(a.fair_price(h) / fair - 1.01) < 0.01 and a.fac_week(h) > 150.0, "修好后合理价高 1%%，每周多花 ¥%d" % a.fac_week(h))
+	check(a.fac_blocker(h, "gym", "basic") == "已经有了" and a.fac_blocker(h, "gym", "luxe") == "", "简装的可以再升级成奢华")
+	for k in Sim.FACS:
+		for level in Sim.FAC_LEVELS:
+			h.fac = {}
+			h.jobs = []
+			var before: float = a.fixed_cost_week(h)
+			check(a.build_fac(k, level), "能修%s%s，造价 ¥%s" % [Sim.FAC_LEVELS[level], Sim.FACS[k].name, Sim.money(Sim.fac_cost(h, k, level))])
+			h.jobs[-1].end = 0
+			a.finish_all_jobs()
+			check(Sim.fac_level(h, k) == level and a.fixed_cost_week(h) > before, "     每周多花 ¥%s" % Sim.money(a.fixed_cost_week(h) - before))
+	# 露天泳池只在夏天开
+	h.fac = {"pool": {"level": "basic", "day": int(a.s.day)}}
+	var day := int(a.s.day)
+	var seen := {}
+	for m in [30, 130]:
+		a.s.day = m
+		h.fac.pool.day = m
+		seen[m] = [a.fac_sum(h, "family"), a.fac_week(h)]
+	check(seen[30][0] == 0.0 and seen[130][0] > 0.0 and seen[30][1] > 0.0 and seen[130][1] > seen[30][1] + 4000.0, "露天泳池冬天没好处，只付场地租金；夏天要付救生员工资")
+	a.s.day = day
+	# 档次自带的不重复算
+	h.grade = 3
+	h.fac = {"breakfast": {"level": "basic", "day": day}}
+	check(a.fac_sum(h, "price") == 0.0 and a.fac_week(h) == 0.0 and a.fac_blocker(h, "breakfast", "basic") == "装修里已经有了", "中档自带简装自助餐厅，不重复算")
+	h.fac.breakfast.level = "luxe"
+	check(absf(a.fac_sum(h, "price") - 0.06) < 0.001 and a.fac_sum(h, "night") == 94.0, "升级成奢华，只算多出来的部分")
+	for t in [4, 5, 6]:
+		h.grade = t
+		h.fac = {}
+		check((a.fac_blocker(h, "laundry", "basic") == "") == (t == 4) and a.fac_blocker(h, "laundry", "luxe") == "", "%s%s" % [Sim.TIERS[t].name, "两种都能修" if t == 4 else "只能修奢华的"])
+		check(t == 4 or Sim.TIERS[t].fac.values().all(func(x): return x == "luxe"), "%s自带的设施都是奢华的" % Sim.TIERS[t].name)
+	h.grade = 2
+	h.fac = {"gym": {"level": "luxe", "day": int(a.s.day) - 1600}}
+	check(absf(a.fac_sum(h, "price") - 0.015) < 0.001 and a.fac_blocker(h, "gym", "luxe") == "", "快到寿命时好处减半，可以重修")
+	h.fac.gym.day = int(a.s.day) - 1818
+	a.s.co.cash = 900000
+	run(a, 1)
+	check(not h.fac.has("gym"), "到了寿命就关掉")
+	h.fac = {"lounge": {"level": "luxe", "day": int(a.s.day)}}
+	a.close_fac("lounge", h)
+	check(a.fac_week(h) == 0.0, "不想养了可以关掉")
+	# 同一局，只差有没有自助餐厅
+	var out := []
+	for on in [false, true]:
+		var sum := [0.0, 0.0]
+		for sd in 6:
+			var g = start(sd, 6, 900000)
+			var x: Dictionary = g.player()
+			if on:
+				x.fac = {"breakfast": {"level": "basic", "day": 1}}
+			x.policy.weekday = int(g.fair_price(x))
+			x.policy.weekend = x.policy.weekday
+			run(g, 16)
+			for w in x.hist.slice(4):
+				sum[0] += w.adr / 72.0
+				sum[1] += w.occ / 72.0
+		out.append(sum)
+	check(out[1][0] > out[0][0] * 1.07 and absf(out[1][1] - out[0][1]) < 0.06, "滨江（好地段，简装）加自助餐厅：均价 ¥%d → ¥%d，入住 %d%% → %d%%" % [out[0][0], out[1][0], out[0][1] * 100, out[1][1] * 100])
 
 
 func _managed() -> void:
@@ -1336,7 +1785,7 @@ func _poke(g, r: RandomNumberGenerator) -> void:
 			p.ota = r.randi() % 3
 			p.member = r.randi() % 3
 			p.maint = r.randi() % 3
-			p.overbook = r.randi() % 4 * 5
+			p.overbook = r.randi() % 12
 			p.auto = r.randf() < 0.5
 			p.pay = r.randi() % 4
 			g.toggle_perk(Sim.PERKS.keys()[r.randi() % 4])

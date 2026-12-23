@@ -4,7 +4,7 @@ var photos
 var title := ""  # 招牌上的店名
 var look := ""
 var kind := "exterior"
-var keep := Rect2()  # 只看这附近，而且一定完整，比如招牌；空的表示看整张
+var keep := Rect2()  # 放不下整张时，以这里为中心裁，比如招牌；空的表示以照片中间为中心
 var shown: Texture2D
 
 
@@ -25,12 +25,8 @@ func _draw() -> void:
 	draw_texture_rect_region(shown, Rect2(Vector2.ZERO, size), region(shown.get_size()))
 
 
-## 照片里要显示的那一块
+## 照片里要显示的那一块：尽量多，放不下的裁掉
 func region(full: Vector2) -> Rect2:
-	var most := minf(full.x / size.x, full.y / size.y)
-	var part := size * most
-	var center := full / 2.0
-	if keep.has_area():
-		part = size * minf(most, maxf(keep.size.x / size.x, keep.size.y / size.y))
-		center = keep.get_center()
+	var part := size * minf(full.x / size.x, full.y / size.y)
+	var center := keep.get_center() if keep.has_area() else full / 2.0
 	return Rect2((center - part / 2.0).clamp(Vector2.ZERO, full - part), part)

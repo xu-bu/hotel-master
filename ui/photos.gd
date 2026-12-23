@@ -36,10 +36,28 @@ const LOOKS := {
 	"garden": {"exterior": "garden/exterior.png", "room": "garden/room.png", "corners": [Vector2(350, 247), Vector2(673, 247), Vector2(673, 367), Vector2(349, 367)], "light": Color(0.86, 0.74, 0.48)},
 	"garden_old": {"exterior": "garden/exterior_old.png", "room": "garden/room_old.png", "corners": [Vector2(350, 247), Vector2(673, 247), Vector2(673, 368), Vector2(349, 368)], "light": Color(0.86, 0.74, 0.48)},
 }
+## 照片里窗户和大门的位置（像素），夜里按这个亮灯，挂的牌子也按大门的位置放。新旧两张照片位置一样
+const LIGHTS := {
+	"": {"door": Rect2(392, 465, 58, 225), "windows": [Rect2(400, 190, 48, 100), Rect2(520, 240, 45, 90), Rect2(525, 455, 37, 115)]},
+	"clean": {"door": Rect2(393, 405, 242, 275), "windows": [Rect2(133, 40, 112, 138), Rect2(458, 40, 112, 138), Rect2(785, 40, 110, 138), Rect2(130, 412, 115, 143), Rect2(782, 412, 113, 143)]},
+	"nordic": {"door": Rect2(365, 435, 280, 265), "windows": [Rect2(122, 25, 126, 207), Rect2(420, 25, 185, 207), Rect2(777, 25, 128, 207), Rect2(117, 415, 131, 177), Rect2(777, 415, 128, 177)]},
+	"loft": {"door": Rect2(388, 450, 244, 240), "windows": [Rect2(133, 0, 157, 55), Rect2(425, 0, 167, 52), Rect2(732, 0, 156, 52), Rect2(130, 172, 160, 148), Rect2(425, 172, 167, 123), Rect2(732, 172, 163, 148), Rect2(130, 448, 158, 167), Rect2(735, 448, 163, 167)]},
+	"hostel": {"door": Rect2(393, 352, 239, 310), "windows": [Rect2(82, 0, 160, 122), Rect2(437, 0, 155, 122), Rect2(788, 0, 154, 122), Rect2(78, 352, 165, 203), Rect2(787, 352, 165, 203)]},
+	"business": {"door": Rect2(365, 500, 295, 170), "windows": [Rect2(80, 0, 215, 112), Rect2(365, 0, 295, 112), Rect2(730, 0, 210, 112), Rect2(80, 210, 205, 140), Rect2(737, 210, 208, 140), Rect2(85, 452, 200, 203), Rect2(740, 452, 200, 203)]},
+	"wood": {"door": Rect2(378, 395, 262, 270), "windows": [Rect2(165, 22, 200, 148), Rect2(653, 22, 195, 148), Rect2(160, 370, 180, 240), Rect2(690, 370, 190, 240)]},
+	"chinese": {"door": Rect2(365, 385, 295, 240), "windows": [Rect2(0, 0, 250, 135), Rect2(355, 0, 315, 145), Rect2(775, 0, 249, 135), Rect2(0, 385, 250, 220), Rect2(780, 385, 244, 220)]},
+	"designer": {"door": Rect2(410, 450, 190, 190), "windows": [Rect2(163, 0, 145, 95), Rect2(415, 0, 145, 85), Rect2(690, 0, 142, 87), Rect2(163, 192, 145, 128), Rect2(415, 197, 145, 53)]},
+	"luxe": {"door": Rect2(378, 468, 267, 210), "windows": [Rect2(175, 0, 155, 100), Rect2(385, 0, 245, 100), Rect2(725, 0, 135, 100), Rect2(155, 205, 142, 145), Rect2(375, 205, 270, 92), Rect2(725, 205, 137, 145), Rect2(160, 455, 137, 205), Rect2(727, 455, 135, 205)]},
+	"grand": {"door": Rect2(397, 390, 230, 250), "windows": [Rect2(10, 15, 68, 57), Rect2(142, 15, 70, 57), Rect2(273, 15, 72, 57), Rect2(677, 15, 71, 57), Rect2(812, 15, 70, 57), Rect2(945, 15, 70, 57), Rect2(10, 115, 68, 50), Rect2(142, 115, 70, 50), Rect2(273, 115, 72, 50), Rect2(677, 115, 71, 50), Rect2(812, 115, 70, 50), Rect2(945, 115, 70, 50), Rect2(415, 15, 25, 57), Rect2(460, 15, 102, 57), Rect2(582, 15, 25, 57), Rect2(5, 225, 73, 57), Rect2(138, 225, 74, 57), Rect2(270, 225, 75, 57), Rect2(677, 225, 73, 57), Rect2(812, 225, 70, 57), Rect2(945, 225, 75, 57), Rect2(135, 357, 157, 88), Rect2(732, 357, 158, 88)]},
+	"heritage": {"door": Rect2(425, 435, 175, 205), "windows": [Rect2(30, 10, 112, 87), Rect2(232, 10, 110, 87), Rect2(455, 10, 117, 87), Rect2(690, 10, 110, 87), Rect2(885, 10, 110, 87), Rect2(15, 190, 85, 75), Rect2(225, 190, 75, 45), Rect2(725, 190, 80, 45), Rect2(915, 190, 90, 80)]},
+	"lakeside": {"door": Rect2(385, 500, 255, 132), "windows": [Rect2(10, 22, 90, 61), Rect2(143, 22, 92, 61), Rect2(272, 22, 91, 61), Rect2(403, 22, 92, 61), Rect2(528, 22, 92, 61), Rect2(660, 22, 92, 61), Rect2(790, 22, 92, 61), Rect2(925, 22, 90, 61), Rect2(10, 127, 90, 60), Rect2(143, 127, 92, 60), Rect2(272, 127, 91, 60), Rect2(403, 127, 92, 60), Rect2(528, 127, 92, 60), Rect2(660, 127, 92, 60), Rect2(790, 127, 92, 60), Rect2(925, 127, 90, 60), Rect2(143, 240, 92, 60), Rect2(272, 240, 66, 60), Rect2(685, 240, 67, 60), Rect2(790, 240, 92, 60), Rect2(143, 347, 92, 63), Rect2(272, 347, 66, 63), Rect2(685, 347, 67, 63), Rect2(790, 347, 92, 63), Rect2(10, 240, 90, 60)]},
+	"garden": {"door": Rect2(437, 478, 155, 157), "windows": [Rect2(0, 82, 80, 80), Rect2(147, 82, 128, 80), Rect2(343, 82, 130, 80), Rect2(537, 82, 130, 80), Rect2(732, 82, 128, 80), Rect2(925, 82, 99, 80), Rect2(0, 227, 77, 73), Rect2(150, 227, 85, 73), Rect2(775, 227, 87, 73), Rect2(930, 227, 94, 73)]},
+}
 const AGED := 70.0  # 房间状态低于这个数，换成老化的照片
 const HIGH := 450.0  # 招牌摊平以后的画布高度，宽度按招牌的比例算
 const TWO_LINES := [[0.375, 0.375], [0.31, 0.745]]  # 写两行时每行的字号、中心高度，都按画布高度的比例
 
+var loaded := {}  # 不用写字的照片，键是路径；正在载入的是 null
 var signed := {}  # 写好名字的外观，键是“地段/样子”；正在写的是 null
 
 
@@ -66,15 +84,42 @@ static func look_of_lot(lot: Dictionary) -> String:
 	return lot.style + "_old" if lot.has("style") else ""
 
 
-## 招牌还没写好时返回 null，一两帧以后就有
+## 设施的照片，按风格分，不分新旧。kind 是“设施_简装还是奢华”，比如 gym_luxe
+static func fac_file(look: String, kind: String) -> String:
+	return "%s/%s.png" % [look.trim_suffix("_old"), kind]
+
+
+## 这家店已经修好的设施，有照片的：[[kind, 名字], …]
+static func fac_pages(h: Dictionary) -> Array:
+	var out := []
+	if h.is_empty() or h.bare or h.style == "":
+		return out
+	for k in Sim.FACS:
+		var level := Sim.fac_level(h, k)
+		if level != "" and ResourceLoader.exists(DIR + fac_file(h.style, k + "_" + level)):
+			out.append([k + "_" + level, Sim.FACS[k].name])
+	return out
+
+
+## 照片还没载入、招牌还没写好时返回 null，过几帧就有
 func picture(look: String, kind: String, title: String) -> Texture2D:
-	if kind == "room":
-		return load(DIR + LOOKS[look].room)
+	if kind != "exterior":
+		return _fetch(DIR + (LOOKS[look].room if kind == "room" else fac_file(look, kind)))
 	var key := look + "/" + title
 	if not signed.has(key):
 		signed[key] = null
 		_write_sign(key, LOOKS[look], title, not (look == "" or look.ends_with("_old")))
 	return signed[key]
+
+
+## 在后台载入，翻照片时不卡
+func _fetch(path: String) -> Texture2D:
+	if not loaded.has(path):
+		loaded[path] = null
+		ResourceLoader.load_threaded_request(path)
+	if loaded[path] == null and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_LOADED:
+		loaded[path] = ResourceLoader.load_threaded_get(path)
+	return loaded[path]
 
 
 ## 名字里招牌字体写不出来的第一个字；都能写就返回空
@@ -92,6 +137,11 @@ static func sign_area(look: String) -> Rect2:
 	for p in c:
 		r = r.expand(p)
 	return r.grow(25.0)
+
+
+## 门和窗的位置，看风格，不分新旧
+static func lights(look: String) -> Dictionary:
+	return LIGHTS[look.trim_suffix("_old")]
 
 
 static func board_size(c: Array) -> Vector2:

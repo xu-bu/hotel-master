@@ -11,6 +11,7 @@ Turns a renovation style into photos that work in the game. Rules live in `art/P
 
 - Photos belong to a **renovation style, not to one hotel**. Every hotel in that style shares them, and the game writes each hotel's own name on the blank board.
 - Each style has four pictures: `exterior`, `room`, `exterior_old`, `room_old`. The game shows the old pair when room condition drops below `AGED` in `ui/photos.gd`, and the new pair again after a refurbishment.
+- Facilities (`FACS` in `sim/sim.gd`): each style also has `<facility>_basic` and `<facility>_luxe` pictures, one age only, no sign board. `hostel` has none; `grand`, `heritage`, `lakeside` and `garden` have `_luxe` only (100 pictures in all). Print the prompts with `showfac`. Generate with `python3 art/style_photos.py fac <style> [seed]`, ship to `assets/photos/<style>/`; the gallery picks them up by file name.
 - Shabby (`""`) is the worst tier and has one pair only: `assets/photos/wutongli7/`.
 - Model: Krea 2 Turbo through `mflux-generate-krea2` (installed with `uv tool install --python 3.12 mflux`). 1024 x 768, 8-bit, seed 1 first, about 3 minutes each.
 - **All prompts are in `art/style_photos.py`.** Print them with `python3 art/style_photos.py show [style]`. Styles are `STYLES` in `sim/sim.gd`, grouped into price tiers by `TIERS`.
@@ -25,8 +26,8 @@ A dearer tier must look dearer.
 |---|---|---|---|---|
 | 廉价 | `hostel` | 招待所 | very small, half-green white walls, two single beds on simple wooden frames, thermos flask, patterned floor tiles | plain cream plaster, aluminium and glass door, white painted board |
 | 简装 | `clean` | 清新简约 | white walls, light simple furniture, pale curtains, one green plant, inexpensive but fresh | freshly painted white entrance, white painted board |
-| 简装 | `nordic` | 北欧简约 | light wood and white furniture, soft grey textiles, simple pendant lamp, inexpensive | light wood door frame, pale wood board |
 | 简装 | `loft` | 工业风 | bare concrete-look walls, black metal pipes and shelves, simple bulbs, inexpensive | black metal door, dark metal board |
+| 中档 | `nordic` | 北欧简约 | light wood and white furniture, soft grey textiles, simple pendant lamp, inexpensive | light wood door frame, pale wood board |
 | 中档 | `business` | 现代商务 | proper desk and chair, padded headboard, carpet, dark wood veneer, layered lighting | glass door, grey stone surround, brushed metal board |
 | 中档 | `wood` | 日式原木 | natural oak panels, low bed, linen textiles, paper-style lamps, calm warm light | oak slats, warm lantern light without writing, oak board |
 | 高档 | `chinese` | 新中式 | dark wood lattice screens, ink-wash landscape painting without writing, fine fabrics, brass details, indirect light | dark wood lattice doors, stone step, dark lacquered board |
@@ -58,7 +59,7 @@ From midscale up, luxury words in the prompt (upscale, polished, fine) cancel th
 5. **Find the board corners** in image pixels, clockwise from the top left. Crop and enlarge the board to read them, then draw the four points on a copy and look. The new and old pictures can differ by a few pixels, so check both.
 6. **Add it to the game.**
    - `sh tools/ship_photos.sh <style>` copies the approved files to `assets/photos/<style>/`, compresses them (lossy 0.88 with mipmaps) and prints the size of each.
-   - Add `<style>` and `<style>_old` to `LOOKS` in `ui/photos.gd`: `exterior`, `room`, `corners`, and for a dark board `light` (the colour of the letters).
+   - Add `<style>` and `<style>_old` to `LOOKS` in `ui/photos.gd`: `exterior`, `room`, `corners`, and for a dark board `light` (the colour of the letters). Also add `<style>` to `LIGHTS`: the rectangles of the door and of every window, in image pixels (one entry for both new and aged). The home screen lights them at night; draw them on a copy and look.
 7. **Check.**
    ```bash
    godot --headless --fixed-fps 60 --path . -s tests/ui_tests.gd -- 0

@@ -12,7 +12,7 @@ func _init() -> void:
 			continue
 		var styles: Array = [""] if not lot.get("bare", false) else (["hostel"] if lot.has("need") else ["clean"])
 		if not lot.get("bare", false):
-			styles.append("nordic")
+			styles.append("loft")
 		if a.size() > 2 and a[2] != "-":  # 只看指定的风格，都装在空楼里
 			styles = Array(a[2].split(",")).filter(func(k): return Sim.style_blocker({"lot": lot.id}, k) == "")
 		for style in styles:

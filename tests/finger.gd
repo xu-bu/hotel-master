@@ -30,7 +30,13 @@ func tap(c: Control) -> void:
 			p.ensure_control_visible(c)
 		p = p.get_parent()
 	await wait(2)
-	var at := c.get_global_rect().get_center()
+	var seen := c.get_global_rect()  # 太高、露不全的，点露出来的那部分
+	p = c.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			seen = seen.intersection(p.get_global_rect())
+		p = p.get_parent()
+	var at := (seen if seen.has_area() else c.get_global_rect()).get_center()
 	_touch(at, true)
 	await wait(2)
 	_drag(at + Vector2(2, 3), Vector2(2, 3))
@@ -70,9 +76,11 @@ func find(text: String) -> Button:
 	return null
 
 
-## 点开下拉框，选第 i 项
-func pick(b: OptionButton, i: int) -> void:
+## 点开下拉框，选第 i 项。opened 在打开之后、选之前调用
+func pick(b: OptionButton, i: int, opened := Callable()) -> void:
 	await tap(b)
+	if opened.is_valid():
+		opened.call()
 	var menu := b.get_popup()
 	var at := Vector2(menu.position) + Vector2(menu.size.x / 2.0, menu.size.y * (i + 0.5) / b.item_count)
 	_touch(at, true)
@@ -89,6 +97,23 @@ func rows() -> Array:
 			var r: Node = b.get_parent()
 			out.append([r.get_child(0).get_child(0), r.get_child(0).get_child(1), r.get_child(2), r.get_child(1), b])
 	return out
+
+
+## 员工那一行：[岗位, 说明, 人数, 名单, 招人]
+func staff(title: String) -> Array:
+	for b in buttons():
+		if b.text == "招人" and b.get_parent().get_child_count() == 4 and b.get_parent().get_child(0).get_child(0).text == title:
+			var r: Node = b.get_parent()
+			return [r.get_child(0).get_child(0), r.get_child(0).get_child(1), r.get_child(1), r.get_child(2), b]
+	return []
+
+
+## 酒店设施那一行的“看看”
+func fac(title: String) -> Button:
+	for b in buttons():
+		if b.text == "看看" and b.get_parent().get_child(0).get_child(0).text.begins_with(title):
+			return b
+	return null
 
 
 func row(title: String) -> Array:

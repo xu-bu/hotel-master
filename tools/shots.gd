@@ -35,6 +35,16 @@ func press(text: String) -> void:
 
 
 ## 点某一行的 + 号
+## 点“招人”，招第一个来应聘的，再关掉
+func hire(role: String) -> void:
+	var r: Array = finger.staff(role)
+	expect(not r.is_empty(), "找不到招人按钮 " + role)
+	if not r.is_empty():
+		await finger.tap(r[4])
+		await press("招")
+		await press("关闭")
+
+
 func plus(row_title: String) -> void:
 	var r: Array = finger.row(row_title)
 	expect(not r.is_empty() and not r[4].disabled, "+ 找不到或不可点 " + row_title)
@@ -102,8 +112,8 @@ func _run() -> void:
 		await process_frame
 	expect(ui.sim.s.clock == frozen, "管理界面里时间应该停住")
 	for i in 3:
-		await plus("前台")
-	await plus("客房员工")
+		await hire("前台")
+	await hire("客房员工")
 	await shot("02c_hiring")
 	await press("回到酒店")
 	for i in 20:
@@ -121,6 +131,12 @@ func _run() -> void:
 	await shot("05_checkin")
 	await play_until(6, 0.9)
 	await shot("06_night")
+	ui._show_team("desk")
+	await shot("06b_team")
+	ui.close_overlay()
+	ui.sim.player().open = false
+	await shot("06c_closed")
+	ui.sim.player().open = true
 	ui.day_seconds = 0.25
 	await play_until(100, 0.5)
 	await shot("07_week15")
@@ -135,6 +151,13 @@ func _run() -> void:
 	ui.day_seconds = 20.0
 	await process_frame
 	await shot("08_event")
+	var was: Dictionary = ui.sim.s.event
+	ui.sim.s.event = was.duplicate()
+	ui.sim.s.event.merge({"kind": "walk", "title": "7 位客人到店，没有房了", "text": ui.sim.walk_why(1, 6, "昨晚住过和没扫完的要打扫 24 间，2 名客房员工最多打扫 22 间，人手不够。干得也慢：客房员工太累（疲劳 72，慢 24%）"), "options": ["转去别的酒店，付房费和车费（¥2,900）", "道歉退款，不赔偿（会有差评）"], "count": 7, "cost": 2900}, true)
+	await process_frame
+	await shot("08b_noroom")
+	ui.sim.s.event = was
+	await process_frame
 	for i in ui.TABS.size():
 		await press(ui.TABS[i])
 		if i == 1:
@@ -201,10 +224,22 @@ func _run() -> void:
 	await shot("29c_build")
 	await press("签约，开始装修")
 	await shot("29d_fitting")
-	ui.sim.player().reno = 1
-	ui.sim._reno_day(ui.sim.player())
+	ui.sim.s.co.loans = []
+	ui.sim.s.assets = []
+	await press("跳到装修完成")
+	for i in 200:
+		if ui.skipping < 0:
+			break
+		if ui.sim.event_visible():
+			ui.sim.answer(ui.Sim.default_choice(ui.sim.s.event))
+		await process_frame
+	await shot("29d2_skipped")
+	expect(not ui.sim.player().bare, "应该跳到了装修完成")
 	ui.show_manage(ui.TABS.find("设施"))
 	await shot("29e_done")
+	await finger.tap(finger.fac("自助餐厅"))
+	await shot("24b_facility")
+	await press("取消")
 	ui.sim.player().cond = 60.0
 	ui.show_manage(ui.tab)
 	await press("看照片")
@@ -234,8 +269,12 @@ func _run() -> void:
 	await shot("28_mood")
 	var crew: Array = ui.sim.player().team.desk
 	ui.sim.s.bonds = [{"a": int(crew[0].id), "b": int(crew[1].id), "kind": -1}] if crew.size() > 1 else []
-	await press("员工名单和挑人")
+	ui._show_team("desk")
 	await shot("28b_team")
+	ui.sim.hire("desk", ui.sim.player(), ui.sim.applicants("desk")[0])
+	ui._show_hire("desk")
+	await shot("28d_hire")
+	ui.sim.cancel_hire("desk")
 	for i in crew.size():
 		crew[i].mood = [90.0, 72.0, 22.0][i % 3]
 	ui._show_team("desk")

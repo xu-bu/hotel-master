@@ -183,7 +183,7 @@ static func play(game_seed: int, lot_id: int, st: Dictionary, weeks: int):
 			elif h.fatigue < 3: extra = maxi(0, extra - 1)
 		p.weekday = int(fair * mult)
 		p.weekend = int(fair * mult * 1.05)
-		p.overbook = st.get("overbook", 0)
+		p.overbook = int(sim.player().rooms) * int(st.get("overbook", 0)) / 100  # 策略里写的是百分比
 		p.maint = st.get("maint", 1)
 		sim.set_policy(p)
 		if st.get("staff", true):

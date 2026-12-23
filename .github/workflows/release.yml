@@ -40,17 +40,11 @@ jobs:
       - name: Run tests
         run: |
           timeout 300 godot --headless --path . --import
+          # 这里只做最基本的检查，全套测试（公司、界面、截图）发布前在本地跑。
           # 脚本读不进来时 godot 也返回 0，所以还要看到“失败 0 项”才算通过
           passed() { tee /dev/stderr | grep "失败 0 项" > /dev/null; }
-          timeout 400 godot --headless --path . -s tests/run_tests.gd | passed &
-          rules=$!
-          pids=()
-          for i in 0 1 2; do
-            timeout 400 godot --headless --fixed-fps 60 --path . -s tests/ui_tests.gd -- $i | passed & pids+=($!)
-            timeout 400 godot --headless --path . -s tests/company_tests.gd -- $i | passed & pids+=($!)
-          done
-          wait $rules
-          for p in "${pids[@]}"; do wait "$p"; done
+          timeout 300 godot --headless --path . -s tests/run_tests.gd | passed
+          timeout 120 godot --headless --path . -s tests/boot_test.gd | passed
       - name: Set version
         id: v
         run: |

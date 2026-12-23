@@ -3,6 +3,7 @@ extends SceneTree
 const Sim = preload("res://sim/sim.gd")
 const Finger = preload("res://tests/finger.gd")
 const PhotoView = preload("res://ui/photo_view.gd")
+const HotelView = preload("res://ui/hotel_view.gd")
 const SCREENS := [Vector2i(1280, 800), Vector2i(2048, 1536), Vector2i(2400, 1080)]  # 16:10、4:3、长屏
 var ui
 var f
@@ -39,10 +40,17 @@ func _run() -> void:
 			await _test_update_gate()
 			await _test_new_game()
 			await _test_staff()
+			await _test_overbook()
 			await _test_steppers()
 			await _test_every_button()
 			await _test_swipe()
 			await _test_speed()
+			await _test_pause()
+			await _test_kiosk()
+			await _test_facilities()
+			await _test_home()
+			await _test_skip()
+			await _test_kit()
 			await _test_company()
 			await _test_move_staff()
 			await _test_rooms()
@@ -99,7 +107,8 @@ func _make_states() -> void:
 	for i in 14:
 		var r: String = sim.advance()
 		while r == "event":
-			r = sim.resolve(0)
+			r = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind == "feud" else 0)  # 辞退了人会不够，要停业
+	assert(sim.player().open)
 	sim.begin_day()
 	sim.s.clock = 0.5
 	states["营业 14 周"] = sim.s.duplicate(true)
@@ -203,7 +212,7 @@ func _test_new_game() -> void:
 	await tap_text("签下租约")
 	var h: Dictionary = ui.sim.player()
 	check(h.sign == "梧桐小院" and h.policy.cleaners == 2 and h.policy.desk == 3 and not h.kiosk, "签约后店名生效，默认三班前台，员工已经在岗")
-	check(int(ui.sim.s.co.cash) == 122000 - 5 * Sim.HIRE_COST, "签约扣了 5 个人的招聘费，剩 ¥%s" % Sim.money(ui.sim.s.co.cash))
+	check(int(ui.sim.s.co.cash) == 242000 - 5 * Sim.HIRE_COST, "签约扣了 5 个人的招聘费，剩 ¥%s" % Sim.money(ui.sim.s.co.cash))
 	await tap_text("开业")
 	check(h.open, "第一天就能开业")
 
@@ -281,21 +290,48 @@ func _serve(text: String) -> void:
 	await f.wait()
 
 
+## 招人：不是加减，是从来应聘的人里挑
 func _test_staff() -> void:
 	await open("刚签约，没有员工", "经营")
+	check(f.row("前台").is_empty(), "员工那几行没有 − 和 +")
 	var cash: float = ui.sim.live_cash()
-	await tap(f.row("前台")[4])
-	check(f.row("前台")[2].text == "0→1 人", "点 +，人数马上变成“%s”" % f.row("前台")[2].text)
-	check(absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "扣一次招聘费")
-	await tap(f.row("前台")[3])
-	check(f.row("前台")[2].text == "0 人" and absf(ui.sim.live_cash() - cash) < 1.0, "还没到岗，点 − 取消并退钱")
-	for i in int(Sim.STAFF_MAX.desk):
-		await tap(f.row("前台")[4])
-	check(f.row("前台")[4].disabled and "上限" in f.row("前台")[1].text, "招满后 + 变灰，并写明原因：%s" % f.row("前台")[1].text)
-	ui.sim.s.co.cash = 500
-	ui.show_manage(0)
+	await tap(f.staff("前台")[4])
+	var people: Array = ui.sim.applicants("desk")
+	check(people.size() == 3 and people.all(func(p): return "%s（%s），应聘前台" % [p.name, p.sex] in f.look()) and "性格 · " in f.look(), "点“招人”，列出来应聘的 %d 个人和性格" % people.size())
+	check("招聘广告" in f.look() and "工服" in f.look() and "培训" in f.look(), "写明招聘费花在哪")
+	var hire := func(): return f.buttons().filter(func(b): return b.text == "招" and not b.disabled)
+	await tap(hire.call()[1])
+	check(ui.overlay != null and "%s，已招，还没到岗" % people[1].name in f.look() and absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "招第二个人，扣一次招聘费，还能接着招")
+	await tap(hire.call()[0])
+	await tap(f.buttons().filter(func(b): return b.text == "取消")[0])
+	check(ui.sim.hiring("desk") == 1 and ui.sim.player().jobs[-1].who.name == people[0].name and absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "取消先招的那个，留下后招的，钱退了")
+	while not hire.call().is_empty():
+		await tap(hire.call()[0])
+	check(ui.sim.hiring("desk") == 3 and "都招完了" in f.look(), "来应聘的都能招，招完写明下周再来")
+	await tap_text("关闭")
+	check(f.staff("前台")[2].text == "0→3 人", "关掉后人数变成“%s”" % f.staff("前台")[2].text)
+	await tap(f.staff("前台")[3])
+	check("员工名单" in f.look(), "点“名单”，打开员工名单")
+	await tap_text("关闭")
+	for i in 3:
+		ui.sim.hire("desk")
+	ui.sim.s.day += 7
+	ui._show_hire("desk")
 	await f.wait()
-	check(f.row("客房员工")[4].disabled and "现金不够" in f.row("客房员工")[1].text, "没钱时 + 变灰，并写明原因")
+	check(hire.call().is_empty() and "已经招满" in f.look(), "招满后不能再招，并写明原因")
+	ui.sim.s.co.cash = 500
+	ui._show_hire("cleaners")
+	await f.wait()
+	check(hire.call().is_empty() and "现金不够" in f.look(), "没钱时不能招，并写明原因")
+
+
+## 超售没有上限，+ 一直能点
+func _test_overbook() -> void:
+	await open("营业 14 周", "经营")
+	var from := int(ui.sim.player().policy.overbook)
+	for i in 25:
+		await tap(f.row("超售")[4])
+	check(int(ui.sim.player().policy.overbook) == from + 25 and not f.row("超售")[4].disabled, "%d 间房，超售能加到“%s”，还能继续加" % [ui.sim.player().rooms, f.row("超售")[2].text])
 
 
 ## 每一行 − 和 +：能点的，点了中间的数字必须变
@@ -336,16 +372,53 @@ func _test_every_button() -> void:
 			var b: Button = f.buttons()[i]
 			var text := b.text
 			check(b.size.x >= 48 and b.size.y >= 48, "%s／%s 的“%s”太小，手指不好点" % [place[0], place[1], text], true)
+			check(b.size.y <= 90 or text == "看照片" or b.has_meta("photos"), "%s／%s 的“%s”太高（%d）" % [place[0], place[1], text, b.size.y], true)
+			ui.sfx.enabled = true
+			ui.sfx._ui_player.stream = null
+			if b.disabled:
+				await tap(b)
+				check(ui.sfx._ui_player.stream == ui.sfx._streams.no, "%s／%s 灰的“%s”点了没声音" % [place[0], place[1], text], true)
 			if b.disabled or b.get_meta("current", false) and not place[1].ends_with("员工"):
 				continue  # 灰的，或者点的就是当前已经选中的
 			var before: String = f.look()
 			await tap(b)
 			n += 1
+			check(ui.sfx._ui_player.stream != null, "%s／%s 的“%s”点了没声音" % [place[0], place[1], text], true)
 			check(f.look() != before, "%s／%s 的“%s”点了没反应" % [place[0], place[1], text], true)
 			if ui.overlay != null:
-				await tap_text("关闭" if text in ["看照片", "员工名单和挑人"] else "取消")
+				await tap_text("关闭" if text in ["", "看照片", "招人", "名单"] else "取消")
 				check(ui.overlay == null and f.look() == before, "%s 的弹窗可以取消" % text, true)
-	check(n >= 100, "%d 个界面，点了 %d 个按钮，每个都有反应" % [places.size(), n])
+	check(n >= 100, "%d 个界面，点了 %d 个按钮，每个都有反应，都有声音" % [places.size(), n])
+	# 弹窗里的按钮
+	var popups := {
+		"员工名单": func(): ui._show_team("desk"), "招人": func():
+			ui.sim.hire("desk")
+			ui._show_hire("desk"), "换档次": func():
+			ui.style_tier = 3
+			ui._show_styles(), "调店": func(): ui._show_transfer("desk", ui.sim.player().team.desk[0]), "选房间": func():
+			ui.room_pick = {"gear": "ac", "rooms": []}
+			ui._show_rooms(),
+		"确认": func(): ui._confirm("标题", "内容", "好", func(): pass), "提示": func(): ui._message("标题", "内容"),
+	}
+	var m := 0
+	for key in popups:
+		var shop := "三家店，看有店长的" if key == "调店" else "有钱，正好出事"
+		await open(shop, "设施")
+		popups[key].call()
+		await f.wait()
+		for i in f.buttons().size():
+			await open(shop, "设施")
+			popups[key].call()
+			await f.wait()
+			var b: Button = f.buttons()[i]
+			var text := b.text
+			ui.sfx._ui_player.stream = null
+			check(b.size.y <= 90 or text == "看照片" or b.has_meta("photos"), "%s 里的“%s”太高（%d）" % [key, text, b.size.y], true)
+			await tap(b)
+			m += 1
+			check(ui.sfx._ui_player.stream != null, "%s 里的“%s”点了没声音" % [key, text], true)
+	check(m > 30, "弹窗里点了 %d 个按钮，都有声音，都不过高" % m)
+	ui.sfx.enabled = false
 
 
 ## 手指按在评价上也能滑动
@@ -365,7 +438,10 @@ func _test_speed() -> void:
 	var passed := {}
 	for i in 3:
 		var b: OptionButton = f.find("速度")
-		await f.pick(b, i)
+		ui.sfx.enabled = true
+		await f.pick(b, i, func(): ui.sfx._ui_player.stream = null)
+		check(ui.sfx._ui_player.stream != null, "下拉框选第 %d 项有声音" % (i + 1))
+		ui.sfx.enabled = false
 		check(ui.speed == ui.SPEEDS[i] and b.text == "速度 %dx" % ui.SPEEDS[i] and not b.get_popup().visible, "下拉框选到 %s" % b.text)
 		ui.sim.s.clock = 0.1
 		await f.wait(20)
@@ -380,6 +456,174 @@ func _test_speed() -> void:
 	await f.wait(10)
 	check(float(ui.sim.s.clock) != at, "决定以后接着走")
 	ui.speed = 1
+
+
+## 暂停按钮：点一下停住，再点一下接着走
+func _test_pause() -> void:
+	await open("营业 14 周", "酒店")
+	ui.day_seconds = 20.0
+	ui.sim.s.event = {}
+	ui.sim.s.queue = []
+	await tap_text("暂停")
+	var at := float(ui.sim.s.clock)
+	await f.wait(30)
+	check(float(ui.sim.s.clock) == at and f.find("继续") != null and f.find("暂停") == null, "点“暂停”，时间停住，按钮变成“继续”")
+	await tap_text("经营")
+	await tap_text("回到酒店")
+	await f.wait(20)
+	check(float(ui.sim.s.clock) == at and f.find("继续") != null, "看完别的界面回来，还是暂停的")
+	await tap_text("继续")
+	await f.wait(20)
+	check(float(ui.sim.s.clock) != at and f.find("暂停") != null, "点“继续”，时间接着走")
+	await tap_text("暂停")
+	ui.sim.player().reno = 5
+	ui.show_hotel()
+	await f.wait()
+	await tap_text("跳到装修完成")
+	check(not ui.paused, "暂停时点“跳到装修完成”，自动取消暂停")
+	ui.skipping = -1
+	ui.paused = false
+
+
+## 自助入住机坏了，在经营页修好或换新
+func _test_kiosk() -> void:
+	await open("有钱，正好出事", "经营")
+	var h: Dictionary = ui.sim.player()
+	h.kiosk_broken = true
+	h.kiosk_wear = 50.0
+	ui.show_manage(ui.tab)
+	await f.wait()
+	check("自助入住机坏了" in f.look() and f.find("换一台新的") != null, "写明机器坏了，可以修也可以换")
+	await tap_text("修好")
+	check(not h.kiosk_broken and "老化 50%" in f.look(), "用手指修好，显示老化程度")
+	await tap_text("换一台新的")
+	check(ui.sim.has_job("kiosk") and f.find("正在换新机器").disabled, "用手指换新的，等装好")
+
+
+## 主页：外观照片随时间和生意变，跳钱，点员工那一格打开名单
+func _test_home() -> void:
+	await open("营业 14 周", "酒店")
+	var v = ui.view
+	var h: Dictionary = ui.sim.player()
+	check(v is HotelView and v.look == ui.Photos.look_of(h) and v.title == h.sign and v.shown != null, "主页是这家店的外观照片，招牌是自己的店名")
+	check(HotelView.sky(0.5).x == 0.0 and HotelView.sky(0.95).x == 1.0 and HotelView.sky(0.75).y == 1.0, "中午亮，夜里黑，傍晚偏橙")
+	var all: int = ui.Photos.lights(v.look).windows.size()
+	for b in h.board:
+		b.merge({"in": 0.0, "arrive": 0.0}, true)
+	var full: int = v.lit_windows()
+	for b in h.board:
+		b.merge({"in": -1.0, "s": "off", "clean": -1.0}, true)
+	check(full == all and v.lit_windows() == 0, "住满时 %d 扇窗都亮，没人住就不亮" % all)
+	h.flow = [{"t": 0.45, "cash": 200.0, "text": "", "room": 1}, {"t": 0.451, "cash": 150.0, "text": "", "room": 2}, {"t": 0.45, "cash": -900.0, "text": "水电", "room": -1}, {"t": 0.9, "cash": 500.0, "text": "", "room": 3}]
+	ui.sim.s.clock = 0.47
+	var seen: Array = v.pops().map(func(p): return int(p[0]))
+	seen.sort()
+	check(seen == [-900, 350], "进账和花钱跳出来，差不多同时的加在一起：%s" % [seen])
+	check(v.notice() == "", "正常营业不挂牌子")
+	h.reno = 5
+	check(v.notice() == "装修中，照常营业", "翻修时挂牌子")
+	h.reno = 0
+	h.open = false
+	check(v.notice() == "暂停营业", "停业时挂牌子")
+	h.bond_day = -1
+	check(v.notice() == "即将开业", "还没开过业的店，牌子不一样")
+	h.bond_day = 99999
+	h.open = true
+	await ui.get_tree().create_timer(0.0).timeout
+	ui._update_live()
+	var people: int = ui.sim.people_of(h).size()
+	check("%d 人" % people in f.look() and "平均心情 %d" % int(h.mood) in f.look(), "主页显示员工人数和平均心情")
+	await tap(f.buttons().filter(func(b): return b.has_meta("team"))[0])
+	check(ui.overlay != null and "员工名单" in f.look() and h.team.desk[0].name in f.look(), "点员工那一格，打开员工名单")
+	await tap_text("关闭")
+	check(ui.mode == "hotel" and ui.overlay == null, "关掉以后还在酒店画面")
+	await tap(f.buttons().filter(func(b): return b.has_meta("photos"))[0])
+	check(ui.gallery != null and h.sign in f.look() and "外观（1/2）" in f.look(), "点主页的酒店图片，进入看照片的界面")
+	await tap_text("关闭")
+	check(ui.mode == "hotel" and ui.overlay == null, "关掉照片，回到主页")
+	ui.sim.s.co.cash += 100000
+	await tap(f.buttons().filter(func(b): return b.has_meta("team"))[0])
+	await tap_text("招人")
+	await tap_text("维修工")
+	var techs: int = ui.sim.staff("tech")
+	await tap(f.buttons().filter(func(b): return b.text == "招")[0])
+	await tap_text("关闭")
+	check(ui.mode == "hotel" and ui.overlay == null and ui.sim.hiring("tech") == 1 and ui.sim.staff("tech") == techs, "在主页的名单里招人，招完回到酒店画面")
+
+
+## 跳到装修完成：直接快进，路上有事先停下来
+func _test_skip() -> void:
+	await open("有钱，正好出事", "酒店")
+	var sim = ui.sim
+	sim.s.event = {}
+	sim.s.queue = []
+	sim.expand(3, {}, {"sign": "云栖小筑", "style": "hostel" if Sim.style_blocker({"rooms": 12, "lot": 3}, "hostel") == "" else "clean", "bare": true})
+	var h: Dictionary = sim.player()
+	check(h.bare and int(h.reno) > 14, "第二家店正在装修，还有 %d 天" % int(h.reno))
+	ui.show_hotel()
+	await f.wait()
+	check(ui.view.notice() == "装修中" and ui.view.look == h.reno_kind, "装修时外观是选好的风格，挂“装修中”")
+	var day := int(sim.s.day)
+	var left := int(h.reno)
+	await tap_text("跳到装修完成")
+	var stops := 0
+	for i in 400:
+		if ui.skipping < 0 and ui.mode == "hotel" and int(h.reno) > 0:  # 路上另一家店出了新的危险，停下来是对的，接着跳
+			await tap_text("跳到装修完成")
+			stops += 1
+		if ui.skipping < 0 or ui.mode != "hotel":
+			break
+		if sim.event_visible():
+			var frozen := int(sim.s.day)
+			await f.wait(5)
+			check(int(sim.s.day) == frozen and ui.event_card != null, "快进时碰到要决定的事，先停下来", true)
+			stops += 1
+			sim.answer(Sim.default_choice(sim.s.event))
+		await f.wait(1)
+	check(not h.bare and int(h.reno) == 0 and int(sim.s.day) - day == left, "一下跳到 %d 天后，装修刚好完成（中间停了 %d 次）" % [int(sim.s.day) - day, stops])
+	check(ui.mode == "hotel" and f.find("跳到装修完成") == null and ui.skipping == -1, "完成后按钮消失，时间正常走")
+	# 碰到事件一定停
+	h.reno = 14
+	h.reno_kind = ""
+	sim.s.queue = []
+	sim.s.event = {"kind": "walk", "count": 1, "cost": 300, "hotel": int(h.id), "day": int(sim.s.day), "t": 0.5, "title": "测试", "text": "", "options": ["赔", "不赔"]}
+	ui._fill_side()
+	await tap_text("跳到装修完成")
+	await f.wait(10)
+	check(sim.event_visible() and ui.skipping >= 0 and "已暂停" in f.look() and f.find("停止快进") != null, "停在事情发生的那一刻，等玩家选")
+	await tap_text("停止快进")
+	check(ui.skipping == -1, "可以中途停下")
+	# 出现新的危险也停
+	sim.s.event = {}
+	sim.s.queue = []
+	h.reno = 200
+	ui._fill_side()
+	await tap_text("跳到装修完成")
+	sim.s.co.dscr_bad = 1
+	for i in 20:
+		if ui.skipping < 0:
+			break
+		if sim.event_visible():
+			sim.answer(Sim.default_choice(sim.s.event))
+		await f.wait(1)
+	check(ui.skipping == -1 and int(h.reno) > 100 and "先停下来：还贷能力不够" in f.look(), "快进时出现新的危险，马上停下并写明原因")
+	sim.s.co.dscr_bad = 0
+
+
+## 一次性用品的开关
+func _test_kit() -> void:
+	await open("营业 14 周", "经营")
+	var h: Dictionary = ui.sim.player()
+	check(Sim.gives_kit(h), "破旧店默认送")
+	await tap_text("让客人自带")
+	check(not Sim.gives_kit(h) and "现在每间夜省 ¥%d" % Sim.KIT_COST in f.look(), "点一下改成客人自带，写明省多少")
+	await tap_text("送")
+	check(Sim.gives_kit(h), "能改回来")
+	h.grade = 2
+	h.style = "clean"
+	ui.show_manage(ui.tab)
+	await f.wait()
+	check(f.find("让客人自带") == null, "简装以上没有这个选项")
 
 
 ## 只用手指：开第二家店、切换、选店长
@@ -422,14 +666,13 @@ func _test_move_staff() -> void:
 	var pair: Array = h.team.cleaners.slice(0, 2)
 	sim.s.bonds = [{"a": int(pair[0].id), "b": int(pair[1].id), "kind": -1}]
 	var before: int = sim.staff("cleaners")
-	await tap_text("员工名单和挑人")
-	await tap_text("客房员工")
-	check("和%s有矛盾" % pair[1].name in f.look() and "心情 " in f.look(), "名单里写明谁和谁有矛盾、各自的心情")
+	await tap(f.staff("客房员工")[3])
+	check("和%s闹矛盾，每天 −" % pair[1].name in f.look() and "心情 " in f.look() and "%s（%s）" % [pair[0].name, pair[0].sex] in f.look() and "性格 · " in f.look(), "名单里写明性别、性格、谁和谁闹矛盾、各自的心情")
 	pair[0].mood = 20.0
 	pair[1].mood = 90.0
 	ui._show_team("cleaners")
 	await f.wait()
-	check("心情 20（快干不下去了）" in f.look() and "心情 90（干劲十足）" in f.look() and "打扫快 10%" in f.look() and "打扫马虎" in f.look(), "名单按每个人的心情分档写说明")
+	check("心情 20（快干不下去了）" in f.look() and "心情 90（干劲十足）" in f.look() and "打扫快 10%" in f.look() and "打扫慢 15%–30%" in f.look(), "名单按每个人的心情分档写说明")
 	await tap(f.buttons().filter(func(b): return b.text == "调店")[0])
 	check("调去哪家店" in f.look() and "地段" in f.look(), "调店时列出别的店，带地段和档位")
 	await tap(f.buttons()[0])
@@ -461,6 +704,40 @@ func _test_rooms() -> void:
 	check(ui.sim.player().jobs[-1].rooms.size() == 18, "一次给整个酒店装床垫")
 
 
+## 设施：点开看两种，用手指修一个；修好后照片里能翻到
+func _test_facilities() -> void:
+	await open("有钱，正好出事", "设施")
+	var h: Dictionary = ui.sim.player()
+	ui.sim.s.event = {}
+	ui.sim.s.co.cash = 3000000
+	h.fac = {}
+	h.jobs = []
+	h.merge({"style": "clean", "grade": 2}, true)
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap(f.fac("健身房"))
+	check("简装" in f.look() and "奢华" in f.look() and "造价" in f.look() and "¥520,000" in f.look(), "点开健身房，看到简装和奢华各要多少钱")
+	await tap_text("修奢华的")
+	check(ui.overlay == null and ui.sim.has_job("fac", h) and "正在修，还要 42 天" in f.look(), "用手指开工，写明还要几天")
+	h.jobs[-1].end = 0
+	ui.sim.finish_all_jobs()
+	ui.show_manage(ui.tab)
+	await f.wait()
+	check("健身房  奢华" in f.look() and "每周开销" in f.look(), "修好后写明是哪一种、每周花多少")
+	var has: bool = ResourceLoader.exists("res://assets/photos/clean/gym_luxe.png")
+	await tap_text("看照片")
+	check(ui.gallery.pages.size() == (3 if has else 2) and (not has or ui.gallery.pages[2].kind == "gym_luxe"), "修好的设施能在照片里翻到")
+	await tap_text("关闭")
+	await tap(f.fac("健身房"))
+	await tap_text("关掉现在的健身房")
+	await tap_text("关掉")
+	check(not h.fac.has("gym") and "健身房  没有" in f.look(), "不想养了，用手指关掉")
+
+
+func _kind() -> String:
+	return ui.gallery.pages[ui.gallery.index].kind
+
+
 ## 照片：选楼时、自己的店里都能点开和关上；没有照片的楼照常；翻修后换照片
 func _test_photos() -> void:
 	var Photos = ui.Photos
@@ -476,25 +753,52 @@ func _test_photos() -> void:
 			var p: Vector3 = m * Vector3(shot.corners[i].x, shot.corners[i].y, 1.0)
 			check(Vector2(p.x, p.y).distance_to(want[i] * p.z) < 0.001 * absf(p.z), "%s：招牌第 %d 个角没对齐" % [look, i], true)
 		check(look == "" or Sim.STYLES.has(look.trim_suffix("_old")), "照片“%s”有对应的风格" % look, true)
+		var spots: Dictionary = Photos.lights(look)
+		check(not spots.windows.is_empty() and (spots.windows + [spots.door]).all(func(b): return Rect2(0, 0, 1024, 768).encloses(b)), "照片“%s”标好了门窗" % look, true)
 	await open("", "选楼")
 	await tap_text("看照片")
 	var pics: Array = ui.overlay.find_children("*", "Control", true, false).filter(func(x): return x is PhotoView)
-	check(pics.size() == 1 and pics[0].shown != null and pics[0].size.x >= ui.size.x - 2 and pics[0].size.y >= ui.size.y - 2, "点看照片，铺满全屏显示外观")
+	check(pics.size() == 2 and pics[0].shown != null and pics[0].size.x >= ui.size.x - 2 and pics[0].size.y >= ui.size.y - 2, "点看照片，铺满全屏显示外观")
 	check("外观（1/2）" in f.look(), "全屏照片写明当前是哪一张")
-	await f.swipe(Vector2(ui.size.x * 0.75, ui.size.y * 0.5), Vector2(-400, 0))
-	check(ui.gallery_pic.kind == "room" and "房间（2/2）" in f.look(), "左滑看到房间照片")
+	check(f.find("‹ 上一张").disabled and not f.find("下一张 ›").disabled, "第一张不能再往前翻")
+	var mid := Vector2(ui.size.x * 0.75, ui.size.y * 0.5)
+	f._touch(mid, true)
+	await f.wait(1)
+	for i in 10:
+		f._drag(mid - Vector2(20.0 * (i + 1), 0), Vector2(-20, 0))
+		await f.wait(1)
+	var g = ui.gallery
+	check(absf(g.pages[0].position.x + 200.0) < 3.0 and g.pages[1].visible and g.pages[1].position.x < g.size.x, "手指拖多远，照片就跟多远，旁边露出下一张")
+	await ui.get_tree().create_timer(0.2).timeout
+	f._touch(mid - Vector2(200, 0), false)
+	await ui.get_tree().create_timer(0.5).timeout
+	check(g.index == 0 and g.pages[0].position.x == 0.0, "拖得不够远，松手后滑回原来那张")
+	await f.swipe(mid, Vector2(-400, 0))
+	var half: float = g.at
+	await ui.get_tree().create_timer(0.5).timeout
+	check(half < 1.0 and g.at == 1.0 and g.pages[1].shown != null, "甩一下，慢慢滑到下一张（松手时在 %.2f）" % half)
+	check(_kind() == "room" and "房间（2/2）" in f.look(), "左滑看到房间照片")
 	await f.swipe(Vector2(ui.size.x * 0.25, ui.size.y * 0.5), Vector2(400, 0))
-	check(ui.gallery_pic.kind == "exterior" and "外观（1/2）" in f.look(), "右滑回到外观照片")
+	check(_kind() == "exterior" and "外观（1/2）" in f.look(), "右滑回到外观照片")
 	await tap_text("下一张 ›")
-	check(ui.gallery_pic.kind == "room", "下一张按钮也能切换")
+	check(_kind() == "room" and f.find("下一张 ›").disabled, "下一张按钮也能切换，最后一张不能再往后翻")
 	await tap_text("关闭")
 	check(ui.overlay == null and f.find("下一步") != null, "大图能关上")
 	var thumb: Control = ui.find_children("*", "Control", true, false).filter(func(x): return x is PhotoView)[0]
-	check(thumb.region(Vector2(1024, 768)).encloses(Photos.sign_area("")), "缩略图里招牌是完整的")
+	check(thumb.region(Vector2(1024, 768)).encloses(Photos.sign_area("")) and thumb.size.y >= 240, "缩略图够大，招牌是完整的")
+	for lot in Sim.LOTS:  # 每家转让的店都有照片，空楼没有
+		ui._pick_lot(lot.id)
+		ui.show_city()
+		check((f.find("看照片") != null) == (ui.sim.takeover_blocker(lot.id) == ""), "%s：转让的店有照片，空楼没有" % lot.area, true)
+		if f.find("看照片") != null:
+			check(f.find("看照片").get_global_rect().position.y < ui.size.y * 0.45, "%s：不用往下翻就能看到照片" % lot.area, true)
+	ui._pick_lot(0)
+	ui.show_city()
+	await f.wait()
 	await tap_text("滨江")
 	check(f.find("大楼房东") != null and f.find("大楼房东").disabled, "开局租不了大楼，按钮上写明原因")
-	await tap_text("钱江新城")
-	check(f.find("现金还差") != null and f.find("现金还差").disabled and "转让费" in f.look(), "开局付不起转让费的店，按钮上写明还差多少")
+	await tap_text("武林广场")
+	check("转让费" in f.look() and f.find("现金还差") == null and not f.find("下一步").disabled, "开局的钱够接手一家简装的店")
 
 	await open("刚签约，没有员工", "设施")
 	await tap_text("看照片")
@@ -518,8 +822,9 @@ func _test_two_kinds() -> void:
 	var cash: int = ui.sim.cash_after_signing(Sim.LOTS[0])
 	await tap_text("热水设备不知道好坏")
 	check("热水设备老化" in f.look() and ui.sim.cash_after_signing(Sim.LOTS[0]) == cash - Sim.INSPECT_COST, "请人查完，看到老化程度，扣了检查费")
-	await tap_text("西湖边")
-	check("空楼" in f.look() and f.find("现金还差").disabled, "开局的钱不够装修空楼，写明还差多少")
+	await tap_text("火车东站")
+	await tap_text("租一栋空楼")
+	check("空楼" in f.look() and f.find("现金还差").disabled, "开局的钱不够装修大一点的空楼，写明还差多少")
 
 	await open("有钱，正好出事", "选分店")
 	ui.sim.s.event = {}
@@ -575,6 +880,17 @@ func _test_styles() -> void:
 	await f.wait()
 	await tap_text("选档次和风格")
 	var h: Dictionary = ui.sim.player()
+	h.grade = 3
+	h.style = "business"
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap_text("选档次和风格")
+	check(f.find("简装") == null and f.find("中档") != null and f.find("高档") != null and f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "wood"))) != null, "现在是中档，不列简装，从中档开始选")
+	h.grade = 0
+	h.style = ""
+	ui.show_manage(ui.tab)
+	await f.wait()
+	await tap_text("选档次和风格")
 	check(f.find("廉价") == null, "普通地段不列廉价档")
 	for i in range(2, Sim.TIERS.size()):
 		await tap_text(Sim.TIERS[i].name)
@@ -644,12 +960,15 @@ func _test_mood_and_stars() -> void:
 	# 员工名单：看性格，挑人招
 	ui.sim.s.co.cash = 500000
 	var coming: int = ui.sim.hiring("cleaners")
-	await tap_text("员工名单和挑人")
+	await tap(f.staff("前台")[3])
 	check(ui.overlay.find_children("*", "ScrollContainer", true, false)[0].size.y > 400, "名单看得见，没有被压扁")
-	check("应聘" in f.look() and "来了" in f.look() and "：" in f.look(), "名单里能看到员工的特点和本周应聘的人")
+	check("来了" in f.look() and "：" in f.look(), "名单里能看到员工的特点")
+	await tap_text("招人")
 	await tap_text("客房员工")
+	check(ui.overlay.find_children("*", "ScrollContainer", true, false)[0].size.y > 340, "应聘的人看得见，没有被压扁")
 	await tap(f.buttons().filter(func(b): return b.text == "招")[0])
-	check(ui.sim.hiring("cleaners") == coming + 1 and not h.jobs[-1].get("who", {}).is_empty() and ui.overlay == null, "挑一个人招进来")
+	check(ui.sim.hiring("cleaners") == coming + 1 and not h.jobs[-1].get("who", {}).is_empty() and ui.overlay != null, "挑一个人招进来")
+	await tap_text("关闭")
 	ui.sim.cancel_hire("cleaners")
 	# 拖欠本期工资：二次确认，发薪前可撤销
 	h.wages_due = 12000.0
