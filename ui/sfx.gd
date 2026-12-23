@@ -4,6 +4,8 @@ const RATE := 22050
 var enabled := true
 var _streams := {}
 var _players: Array = []
+var _started: Array[int] = []
+var _ui_player: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -17,20 +19,45 @@ func _ready() -> void:
 		"bad": _make([[330.0, 0.0, 0.18, 0.5], [247.0, 0.16, 0.36, 0.5]]),
 		"open": _make([[1319.0, 0.0, 0.35, 0.35], [1047.0, 0.18, 0.5, 0.35]]),
 	}
-	for i in 4:
+	_ui_player = AudioStreamPlayer.new()
+	add_child(_ui_player)
+	for i in 6:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_players.append(p)
+		_started.append(0)
+
+
+## 按钮点击专用通道：连点或事件音占满时也不会吞掉按键音
+func play_ui(key: String) -> void:
+	if not enabled or not _streams.has(key):
+		return
+	_ui_player.stop()
+	_ui_player.stream = _streams[key]
+	_ui_player.play()
 
 
 func play(key: String) -> void:
-	if not enabled:
+	if not enabled or not _streams.has(key):
 		return
-	for p in _players:
+	var now := Time.get_ticks_msec()
+	for i in _players.size():
+		var p: AudioStreamPlayer = _players[i]
 		if not p.playing:
 			p.stream = _streams[key]
 			p.play()
+			_started[i] = now
 			return
+	# 通道全满时抢占最早开始的，避免事件提示音静默丢失
+	var oldest := 0
+	for i in range(1, _players.size()):
+		if _started[i] < _started[oldest]:
+			oldest = i
+	var p: AudioStreamPlayer = _players[oldest]
+	p.stop()
+	p.stream = _streams[key]
+	p.play()
+	_started[oldest] = now
 
 
 func _make(notes: Array) -> AudioStreamWAV:

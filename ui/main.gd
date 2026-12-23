@@ -202,8 +202,7 @@ func _button(parent: Node, text: String, action: Callable, primary := false, sou
 			b.add_theme_color_override(k, Color("2a1c08"))
 		b.add_theme_font_override("font", bold)
 	b.pressed.connect(func():
-		if sound != "":
-			sfx.play(sound)
+		sfx.play_ui(sound if sound != "" else "click")
 		action.call())
 	parent.add_child(b)
 	return b
@@ -383,7 +382,7 @@ func _title_art(h: Node) -> void:
 
 func _toggle_sound() -> void:
 	sfx.enabled = not sfx.enabled
-	sfx.play("click")
+	sfx.play_ui("click")
 	var cfg := ConfigFile.new()
 	cfg.load(settings_path)  # 保留里面的其他设置
 	cfg.set_value("audio", "sfx", sfx.enabled)
@@ -864,6 +863,12 @@ func _kpi(parent: Node, title: String, value: String) -> Dictionary:
 
 
 ## 右侧：进行中的事、提醒、上周周报。每天早上和有操作时重画，进度条每帧更新。
+func _job_left(left: float) -> String:
+	if left < 0.0:
+		return "等待中"
+	return "还剩 %d 天" % int(ceil(left - 0.01)) if left > 1.0 else "还剩 %d 小时" % int(ceil(left * 24.0))
+
+
 func _fill_side() -> void:
 	for c in side.get_children():
 		side.remove_child(c)
@@ -876,10 +881,11 @@ func _fill_side() -> void:
 		for j in jobs:
 			_label(side, j.name, 18, C.TEXT, false, true)
 			var r := _row(side)
-			var bar := _bar(r, 0.0, C.AMBER)
+			var left: float = float(j.left)
+			var bar := _bar(r, 100.0 * (1.0 - left / maxf(0.01, float(j.span))) if left >= 0.0 else 0.0, C.AMBER)
 			bar.size_flags_horizontal = SIZE_EXPAND_FILL
 			bar.size_flags_vertical = SIZE_SHRINK_CENTER
-			var l := _label(r, "", 16, C.MUTED)
+			var l := _label(r, _job_left(left), 16, C.MUTED)
 			l.custom_minimum_size.x = 96
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 			bars.append([bar, l])
@@ -939,11 +945,10 @@ func _update_live() -> void:
 		_fill_side()
 	for i in mini(bars.size(), jobs.size()):
 		var j: Dictionary = jobs[i]
-		if float(j.left) < 0.0:
-			bars[i][1].text = "等待中"
-			continue
-		bars[i][0].value = 100.0 * (1.0 - float(j.left) / maxf(0.01, j.span))
-		bars[i][1].text = "还剩 %d 天" % int(ceil(float(j.left) - 0.01)) if float(j.left) > 1.0 else "还剩 %d 小时" % int(ceil(float(j.left) * 24.0))
+		var left: float = float(j.left)
+		bars[i][1].text = _job_left(left)
+		if left >= 0.0:
+			bars[i][0].value = 100.0 * (1.0 - left / maxf(0.01, j.span))
 	open_button.visible = not h.open
 	open_button.disabled = sim.open_blocker(h) != ""
 	if _chip_state() != chip_key:
@@ -952,7 +957,7 @@ func _update_live() -> void:
 
 
 func _process(delta: float) -> void:
-	if mode != "hotel" or view == null:
+	if mode != "hotel" or view == null or overlay != null:
 		return
 	var before := float(sim.s.clock)
 	sim.s.clock = minf(1.0, before + delta / day_seconds)

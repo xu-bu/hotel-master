@@ -93,5 +93,8 @@ func look() -> String:
 	for kind in ["Label", "Button"]:
 		for x in ui.find_children("*", kind, true, false):
 			if x.is_visible_in_tree() and not x.is_queued_for_deletion():
-				out.append(x.text + ("灰" if x is Button and x.disabled else ""))
+				var t: String = x.text
+				if t.length() == 5 and t[2] == ":" and t.substr(0, 2).is_valid_int() and t.substr(3, 2).is_valid_int():
+					continue  # 酒店时钟会自己走，不算界面变化
+				out.append(t + ("灰" if x is Button and x.disabled else ""))
 	return "|".join(out)
