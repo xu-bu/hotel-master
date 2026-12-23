@@ -146,8 +146,8 @@ const STYLES := {
 }
 const FEE_ROOM := 8600  # 转让费：每间房，简装、房间状态 75 时。依据见 DATA.md
 const FREE_DAYS := 120  # 空楼的装修免租期
-const OLD_REVIEWS := 30  # 接手时跟过来的旧评价条数
-const OLD_SCORE := [3.6, 3.8]  # 旧评价的平均分：破旧的，别的
+const OLD_REVIEWS := [5, 16]  # 接手时跟过来的旧评价条数：破旧的少，装修过的多
+const OLD_QUOTES := [[1, 2, 2, 2, 3, 3, 3], [2, 3, 3, 3, 4, 4, 5]]  # 旧评价的星级分布：破旧的以 2、3 分为主，装修过的以 3、4 分为主
 const OLD_WEAR := 30.0  # 热水设备可能比看上去老多少
 const PUBLIC_BASE := 30.0  # 大堂和公共区域 = 30 + 2.4 × 房间数（平方米），50 间房正好 150 平方米
 const PUBLIC_ROOM := 2.4
@@ -221,12 +221,12 @@ const LOTS := [
 	{"id": 1, "style": "clean", "look": "九十年代瓷砖小楼", "area": "武林广场", "max_floors": 5, "foundation": 3, "cap": 445, "name": "武林里 18 号", "rooms": 10, "floors": 2, "rent": 21000, "business": 0.35, "family": 0.3, "level": 1.16, "cond": 78, "x": 0.36, "y": 0.27, "note": "市中心。谁都愿意来，单间租金最贵"},
 	{"id": 2, "style": "nordic", "look": "现代玻璃幕墙", "area": "钱江新城", "max_floors": 8, "foundation": 4, "cap": 425, "name": "江锦里 26 号", "rooms": 12, "floors": 2, "rent": 24000, "business": 0.6, "family": -0.45, "level": 1.12, "cond": 80, "x": 0.62, "y": 0.52, "note": "商务区。工作日满房，周末冷清"},
 	{"id": 3, "bare": true, "look": "白墙黑瓦的江南民居", "area": "西湖边", "resort": true, "max_floors": 3, "foundation": 3, "cap": 400, "name": "柳荫弄 3 号", "rooms": 12, "floors": 2, "rent": 26400, "business": -0.4, "family": 0.8, "level": 1.11, "cond": 72, "x": 0.12, "y": 0.68, "note": "景区。周末和旺季赚钱，淡季难熬"},
-	{"id": 4, "look": "老式招待所", "area": "火车东站", "max_floors": 6, "foundation": 4, "cap": 290, "name": "站前弄 55 号", "rooms": 18, "floors": 3, "rent": 21200, "business": 0.4, "family": 0.3, "level": 0.84, "cond": 62, "x": 0.66, "y": 0.22, "note": "最难：房间多、利润薄，没电梯，3 楼客人会抱怨"},
+	{"id": 4, "closed": true, "look": "老式招待所", "area": "火车东站", "max_floors": 6, "foundation": 4, "cap": 290, "name": "站前弄 55 号", "rooms": 18, "floors": 3, "rent": 21200, "business": 0.4, "family": 0.3, "level": 0.84, "cond": 62, "x": 0.66, "y": 0.22, "note": "最难：房间多、利润薄，没电梯，3 楼客人会抱怨"},
 	{"id": 5, "style": "nordic", "look": "简洁的路边小楼", "area": "萧山机场", "max_floors": 4, "foundation": 3, "cap": 270, "name": "空港里 9 号", "rooms": 16, "floors": 2, "rent": 16500, "business": 0.2, "family": -0.2, "level": 0.80, "cond": 74, "x": 0.85, "y": 0.80, "note": "商务客多，需求比较平稳"},
 	{"id": 6, "style": "loft", "look": "红砖园区楼", "area": "滨江", "big": 2.0, "lift": true, "max_floors": 6, "foundation": 4, "cap": 360, "name": "江澜里 12 号", "rooms": 24, "floors": 4, "rent": 31200, "business": 0.5, "family": -0.4, "level": 1.00, "cond": 78, "x": 0.58, "y": 0.90, "note": "江南的科技园区。工作日出差的人多，周末冷清"},
 	{"id": 7, "bare": true, "look": "白色极简新楼", "area": "未来科技城", "big": 2.3, "lift": true, "max_floors": 6, "foundation": 5, "cap": 370, "name": "云创里 6 号", "rooms": 28, "floors": 4, "rent": 36400, "business": 0.55, "family": -0.25, "level": 1.02, "cond": 84, "x": 0.12, "y": 0.155, "note": "城西的新区。楼新，公司多，离景点远"},
 	{"id": 8, "bare": true, "look": "运河边的老仓库", "area": "拱宸桥", "big": 1.7, "max_floors": 4, "foundation": 4, "cap": 380, "name": "桥西里 21 号", "rooms": 20, "floors": 3, "rent": 35200, "business": -0.15, "family": 0.5, "level": 1.06, "cond": 74, "x": 0.50, "y": 0.055, "note": "运河边的老街。游客喜欢，没有电梯"},
-	{"id": 9, "style": "clean", "look": "彩色公寓楼", "area": "下沙", "big": 2.6, "lift": true, "max_floors": 6, "foundation": 5, "cap": 245, "name": "学源里 40 号", "rooms": 32, "floors": 4, "rent": 35000, "business": 0.1, "family": 0.2, "level": 0.76, "cond": 72, "x": 0.89, "y": 0.20, "note": "大学城。房间多、单价低，靠数量赚钱"},
+	{"id": 9, "closed": true, "style": "clean", "look": "彩色公寓楼", "area": "下沙", "big": 2.6, "lift": true, "max_floors": 6, "foundation": 5, "cap": 245, "name": "学源里 40 号", "rooms": 32, "floors": 4, "rent": 35000, "business": 0.1, "family": 0.2, "level": 0.76, "cond": 72, "x": 0.89, "y": 0.20, "note": "大学城。房间多、单价低，靠数量赚钱"},
 	{"id": 10, "bare": true, "look": "水边的中式院落", "area": "西溪湿地", "resort": true, "big": 4.6, "lift": true, "max_floors": 4, "foundation": 4, "cap": 400, "name": "芦花里 2 号", "rooms": 56, "floors": 4, "rent": 136300, "business": -0.2, "family": 0.7, "level": 1.10, "cond": 80, "x": 0.09, "y": 0.31, "note": "湿地旁边，能改成度假村。房间够评五星"},
 	{"id": 11, "bare": true, "look": "玻璃幕墙高楼", "area": "奥体中心", "big": 5.2, "lift": true, "max_floors": 9, "foundation": 8, "cap": 420, "name": "潮声里 8 号", "rooms": 64, "floors": 8, "rent": 155800, "business": 0.6, "family": -0.1, "level": 1.10, "cond": 84, "x": 0.80, "y": 0.64, "note": "钱塘江南岸的高楼。房间最多，租金也最高"},
 	{"id": 12, "bare": true, "need": "来看病的人和家属", "look": "医院旁的老居民楼", "area": "半山", "max_floors": 4, "foundation": 3, "cap": 330, "name": "半山桥弄 6 号", "rooms": 12, "floors": 2, "rent": 8800, "business": 0.0, "family": 0.75, "level": 0.80, "cond": 60, "x": 0.71, "y": 0.055, "note": "肿瘤医院旁边。病人和家属常年要住，只要便宜干净"},
@@ -368,6 +368,33 @@ func old_wear(lot: Dictionary) -> float:
 	return minf(95.0, 100.0 - float(lot.cond) + _rng(0, 700 + int(lot.id)).randf_range(0.0, OLD_WEAR))
 
 
+## 接手时跟过来的旧评价：[day, total, n]。停业过的店近 90 天没有评价
+func old_reviews(lot: Dictionary) -> Array:
+	if lot.get("closed", false):
+		return []
+	var old: bool = not lot.has("style")
+	var count: int = OLD_REVIEWS[0 if old else 1]
+	var pool: Array = OLD_QUOTES[0 if old else 1]
+	var r := _rng(int(lot.id), 91)
+	var list: Array = []
+	for i in count:
+		var day: int = int(s.day) - 88 + int(round(88.0 * i / maxf(1.0, count - 1)))
+		list.append([day, float(pool[r.randi() % pool.size()]), 1])
+	return list
+
+
+func old_review_avg(lot: Dictionary) -> float:
+	var list := old_reviews(lot)
+	if list.is_empty():
+		return 0.0
+	var total := 0.0
+	var n := 0.0
+	for b in list:
+		total += float(b[1])
+		n += float(b[2])
+	return total / n
+
+
 func scouted(lot: Dictionary) -> bool:
 	return s.get("scouted", []).has(int(lot.id))
 
@@ -480,8 +507,14 @@ func _add_hotel(lot: Dictionary, title: String, crew: Dictionary, build := {}) -
 			s.taken = []
 		s.taken.append(int(lot.id))
 		h.wear = old_wear(lot)
-		for i in OLD_REVIEWS:
-			h.reviews.append([int(s.day) - 88 + i * 3, OLD_SCORE[mini(1, int(h.grade))], 1])
+		var old: Array = old_reviews(lot)
+		h.reviews = old
+		var q := _rng(int(lot.id), 92)
+		var gripes: Array = ["old", "dirty", "warm", "price"] if not lot.has("style") else ["price", "dirty", "old"]
+		for b in old:
+			var stars := int(round(float(b[1]) / float(b[2])))
+			var g: Array = [] if (stars >= 4 or (stars == 3 and q.randf() < 0.5)) else [gripes[q.randi() % gripes.size()]]
+			_quote(h, int(b[0]), "business" if q.randf() < 0.5 else "family", stars, g, q, true)
 		if scouted(lot):
 			h.known_wear = int(round(h.wear))
 			h.known_wear_day = int(s.day)
@@ -745,10 +778,15 @@ func gear_age(h: Dictionary, k: String) -> float:
 	return (int(s.day) - int(h.gear[k].day)) / float(GEAR[k].life)
 
 
-## 近 90 天滑动平均。新店有 12 条"默认 3.9 分"垫底，所以前期评分变化快。
+## 客人对这一档的期待分：破旧店拿 3 分就算过得去，翻新后才按 4 分要求
+static func rating_expect(h: Dictionary) -> float:
+	return 2.9 if int(h.grade) == 0 else (3.8 if int(h.grade) == 1 else 4.0)
+
+
+## 近 90 天滑动平均。8 条 3.9 分的中性垫底，让评价少的店前期变化快、又不会一两个差评就归零
 func rating(h: Dictionary) -> float:
-	var total := 3.9 * 12.0
-	var n := 12.0
+	var total := 3.9 * 8.0
+	var n := 8.0
 	for b in h.reviews:
 		if int(b[0]) > int(s.day) - 90:
 			total += float(b[1])
@@ -1275,7 +1313,7 @@ func demand_mean(day: int, seg: String) -> float:
 
 func _utility(h: Dictionary, seg: String, price: float, hot: bool) -> float:
 	var u: float = LOTS[h.lot][seg]
-	u += RATING_WEIGHT[seg] * (rating(h) - 4.0) * 1.6
+	u += RATING_WEIGHT[seg] * (rating(h) - rating_expect(h)) * 1.6
 	# 客人拿房价和同档次的店比，不会拿高档店和经济型比
 	var level := class_price(h)
 	u -= (price / level - 255.0) / PRICE_SCALE[seg]
@@ -2356,7 +2394,9 @@ func _reviews(h: Dictionary, day: int, price: int, stay: Dictionary, late: int, 
 			left -= 1
 			if is_late:
 				late_left -= 1
-			var score := 4.35 + bonus + (float(h.mood) - MOOD_OK) / 160.0 + (float(h.cond) - 70.0) / 45.0 + r.randfn(0.0, 0.45)
+			# 破旧档住客不满，评价以 2、3 分为主；翻新后的店保持原来的评分基准
+			var base := 4.35 + (float(h.cond) - 70.0) / 45.0 - (1.3 if int(h.grade) == 0 else 0.0)
+			var score := base + bonus + (float(h.mood) - MOOD_OK) / 160.0 + r.randfn(0.0, 0.45)
 			var gripes: Array = []
 			var over_price := (price - fair) / fair
 			score -= clampf(over_price, -0.25, 0.8) * (1.6 if seg == "business" else 2.4)
@@ -2394,8 +2434,11 @@ func _reviews(h: Dictionary, day: int, price: int, stay: Dictionary, late: int, 
 			h.wk.scored += 1
 			if score < 4.0 and not gripes.is_empty():
 				h.wk.complaints[gripes[0]] = int(h.wk.complaints.get(gripes[0], 0)) + 1
-			# 不满意的客人更爱写评价
-			if r.randf() < (0.55 if score < 3.0 else 0.25):
+			# 不满意的客人更爱写评价；破旧档客人懒得写，评价本来就少
+			var write_chance := 0.55 if score < 3.0 else 0.25
+			if int(h.grade) == 0:
+				write_chance *= 0.45
+			if r.randf() < write_chance:
 				n += 1
 				total += round(score)
 				if h.player:
@@ -2426,10 +2469,10 @@ const QUOTES := {
 }
 
 
-func _quote(h: Dictionary, day: int, seg: String, stars: int, gripes: Array, r: RandomNumberGenerator) -> void:
-	var key := "good" if stars >= 4 else ("meh" if gripes.is_empty() else str(gripes[0]))
+func _quote(h: Dictionary, day: int, seg: String, stars: int, gripes: Array, r: RandomNumberGenerator, old := false) -> void:
+	var key := "good" if stars >= 4 else ("meh" if stars == 3 and gripes.is_empty() else (str(gripes[0]) if not gripes.is_empty() else "old"))
 	var pool: Array = QUOTES[key]
-	h.quotes.push_front({"day": day, "seg": seg, "stars": stars, "text": pool[r.randi() % pool.size()]})
+	h.quotes.push_front({"day": day, "seg": seg, "stars": stars, "text": pool[r.randi() % pool.size()], "old": old})
 	if h.quotes.size() > 12:
 		h.quotes.pop_back()
 
@@ -2794,7 +2837,7 @@ func _answer_landlord(h: Dictionary, e: Dictionary, choice: int) -> void:
 				_renew(h, int(e.rent), 1)
 			else:
 				var r := _rng(int(e.day), 410 + int(h.id))
-				var chance := 0.40 + (rating(h) - 4.0) * 0.3 + (float(s.credit) - 50.0) / 250.0 - (0.15 if h.tough else 0.0)
+				var chance := 0.40 + (rating(h) - rating_expect(h)) * 0.3 + (float(s.credit) - 50.0) / 250.0 - (0.15 if h.tough else 0.0)
 				var good := r.randf() < chance
 				_renew(h, _round_rent(h, float(e.up) + (-0.05 if good else 0.03)), 1)
 				s.news.append(_tag(h) + ("讲价成功，月租 ¥%s。" if good else "没谈拢，房东反而加了价，月租 ¥%s。") % money(h.rent))
@@ -3030,7 +3073,7 @@ func _maybe_corp(day: int) -> void:
 		h.corp = h.corp.filter(func(c): return day < int(c.until))
 	var r := _rng(day, 77)
 	var roll := r.randf()
-	var list: Array = mine().filter(func(h): return h.open and h.hist.size() >= 4 and rating(h) >= 3.6 and int(h.leave) < 0)
+	var list: Array = mine().filter(func(h): return h.open and h.hist.size() >= 4 and rating(h) >= rating_expect(h) - 0.4 and int(h.leave) < 0)
 	if list.is_empty() or roll > 0.10 + 0.04 * list.size() + 0.08 * econ(day) + 0.02 * list.map(func(h): return int(h.star)).max():
 		return
 	var h: Dictionary = list[r.randi() % list.size()]
@@ -3074,9 +3117,9 @@ func _maybe_managed(day: int) -> void:
 	var stars := 0.0
 	var count := 0
 	for h in mine():
-		stars += rating(h) / mine().size()
+		stars += rating(h) - rating_expect(h) + 3.8
 		count += 1 if h.managed else 0
-	if count >= MANAGED_MAX or stars < 3.8 or r.randf() > 0.04 + 0.03 * mine().size() + maxf(0.0, stars - 4.0) * 0.2:
+	if count >= MANAGED_MAX or stars < 3.4 or r.randf() > 0.04 + 0.03 * mine().size() + maxf(0.0, stars - 4.0) * 0.2:
 		return
 	var free: Array = LOTS.filter(func(l): return lot_user(int(l.id)).is_empty() and not l.get("bare", false))
 	if free.is_empty():
@@ -3138,7 +3181,7 @@ func _managed_day(h: Dictionary, day: int) -> void:
 	if int(h.neg_days) >= 3 or (day % 91 == 90 and n >= 26 and op < 0.0):
 		_end_managed(h, "业主亏了钱，收回了%s的店。" % LOTS[h.lot].area, -8.0)
 	elif day >= int(h.deal.until):
-		if op > 0.0 and rating(h) >= 3.7:
+		if op > 0.0 and rating(h) >= rating_expect(h) - 0.3:
 			h.deal.until = day + LEASE_DAYS
 			s.news.append("%s的业主很满意，又续了一年。" % LOTS[h.lot].area)
 			s.credit = minf(100.0, float(s.credit) + 3.0)

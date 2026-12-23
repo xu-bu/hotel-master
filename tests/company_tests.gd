@@ -140,7 +140,22 @@ func _two_kinds() -> void:
 	a.choose_lot(4, crew(a, 4, false))
 	var h: Dictionary = a.player()
 	check(absf(h.wear - wear) < 0.01 and int(h.known_wear) == int(round(wear)), "查到的老化程度和接手后一样（%d%%）" % h.known_wear)
-	check(h.reviews.size() == Sim.OLD_REVIEWS and a.rating(h) < 4.0, "接手时带着旧评价，%.1f 分" % a.rating(h))
+	check(h.reviews.is_empty() and h.quotes.is_empty(), "停业过的店近 90 天没有旧评价")
+	var b = Sim.new()
+	b.new_game(5)
+	b.choose_lot(0, crew(b, 0, false))
+	var old_h: Dictionary = b.player()
+	var avg: float = 0.0
+	for x in old_h.reviews:
+		avg += float(x[1]) / float(x[2])
+	avg /= maxf(1.0, old_h.reviews.size())
+	check(old_h.reviews.size() == Sim.OLD_REVIEWS[0] and avg < 3.0 and old_h.quotes.size() == old_h.reviews.size(), "破旧店旧评价少且大多低分：%d 条，平均 %.1f 分" % [old_h.reviews.size(), avg])
+	check(old_h.reviews.all(func(x): return int(x[0]) > int(b.s.day) - 90 and int(x[0]) <= int(b.s.day)), "旧评价都在近 90 天内")
+	var c = Sim.new()
+	c.new_game(5)
+	c.choose_lot(1, crew(c, 1, false))
+	var dec_h: Dictionary = c.player()
+	check(dec_h.reviews.size() == Sim.OLD_REVIEWS[1] and c.old_review_avg(Sim.LOTS[1]) > avg + 0.5, "装修过的店旧评价更多、分数更高：%d 条，平均 %.1f 分" % [dec_h.reviews.size(), c.old_review_avg(Sim.LOTS[1])])
 	h.cond = 50.0
 	a.s.co.cash = 9000000
 	check(a.renovate(h) and h.style == Sim.LOTS[4].get("style", ""), "接手的店可以翻新，风格不变")

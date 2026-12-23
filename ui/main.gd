@@ -453,7 +453,7 @@ func show_city() -> void:
 			show_city())
 	elif not Sim.LOTS[picked].get("bare", false):
 		_label(v, sim.takeover_blocker(picked) + "，还可以租空楼。", 17, C.MUTED, false, true)
-	_label(v, ("只能开廉价档：%s只求便宜干净，很多人直接上门。不用请店长。" % lot.need if lot.has("need") else "空楼，自己起名、选风格。设备全新，没有客人评价。") if bare else "原老板不干了，整店转让，招够人就能开。这一带只有这一家转让，店名不能改。", 18, C.GREEN, false, true)
+	_label(v, ("只能开廉价档：%s只求便宜干净，很多人直接上门。不用请店长。" % lot.need if lot.has("need") else "空楼，自己起名、选风格。设备全新，没有客人评价。") if bare else ("原老板已经停业一阵子，近 90 天没有评价，招够人就能开。这一带只有这一家转让，店名不能改。" if lot.get("closed", false) else "原老板不干了，整店转让，招够人就能开。这一带只有这一家转让，店名不能改。"), 18, C.GREEN, false, true)
 	if Photos.has(Photos.look_of_lot(lot)):
 		_photo_button(v, Photos.look_of_lot(lot), "%s · %s" % [lot.area, lot.name], lot.name)
 	_pair(v, "房间", "%d 间，%d 层，%s电梯" % [lot.rooms, lot.floors, "有" if lot.get("lift", false) else "没有"])
@@ -461,7 +461,7 @@ func show_city() -> void:
 	if not bare:
 		_pair(v, "现在的装修", Sim.TIERS[0].name if not lot.has("style") else "%s，%s" % [Sim.TIERS[Sim.STYLES[lot.style].tier].name, Sim.STYLES[lot.style].name])
 		_pair(v, "房间状态", "%d / 100" % lot.cond)
-		_pair(v, "旧评价", "%d 条，平均 %.1f 分" % [Sim.OLD_REVIEWS, Sim.OLD_SCORE[1 if lot.has("style") else 0]])
+		_pair(v, "旧评价", "停业过，近 90 天没有评价" if lot.get("closed", false) else "%d 条，平均 %.1f 分" % [sim.old_reviews(lot).size(), sim.old_review_avg(lot)])
 		_scout_row(v, lot)
 		_pair(v, "合理房价", "¥%d 左右" % int(Sim.fair_price_of(lot.level, lot.cond)))
 	_pair(v, "这一带的房价上限", "¥%d" % int(lot.cap * (Sim.TIERS[1].price if lot.has("need") else 1.0)))
@@ -1444,7 +1444,7 @@ func _tab_channels(v: Node, w: Node) -> void:
 	w.add_child(HSeparator.new())
 	_label(w, "企业协议", 20, C.AMBER, true)
 	if h.corp.is_empty():
-		_label(w, "现在没有。开业一个月以后，评分到 3.6，会有公司来谈，弹出卡片让你决定。", 17, C.MUTED, false, true)
+		_label(w, "现在没有。开业一个月以后，评分达到同档水平（装修过的店约 3.6，破旧店约 2.5），会有公司来谈，弹出卡片让你决定。", 17, C.MUTED, false, true)
 	for c in h.corp:
 		_pair(w, c.name, "还剩 %d 周" % int(ceil((int(c.until) - int(sim.s.day)) / 7.0)), C.TEXT, true)
 		_pair(w, "周一到周四，每晚 %d 间" % c.rooms, "每间 ¥%d" % c.price)
@@ -1710,7 +1710,7 @@ func _tab_reviews(v: Node, w: Node) -> void:
 	var h: Dictionary = sim.player()
 	_pair(v, "近 90 天评分", "暂无" if h.reviews.is_empty() else "%.2f" % sim.rating(h), C.AMBER, true)
 	if h.quotes.is_empty():
-		_label(v, "还没有客人写评价", 19, C.MUTED)
+		_label(v, "上一任已停业，近 90 天没有旧评价；开业后才会慢慢有客人评价。" if (Sim.LOTS[int(h.lot)].get("closed", false) and int(sim.s.day) - int(h.opened) < 90) else "还没有客人写评价", 19, C.MUTED, false, true)
 	for q in h.quotes:
 		var p := PanelContainer.new()
 		p.add_theme_stylebox_override("panel", _box(C.RAISED, 8, 12))
@@ -1718,7 +1718,8 @@ func _tab_reviews(v: Node, w: Node) -> void:
 		v.add_child(p)
 		var c := _col(p)
 		c.add_theme_constant_override("separation", 2)
-		_label(c, "%d 分 · %s · 第 %d 周%s" % [q.stars, Sim.SEG_NAME[q.seg], int(q.day) / 7 + 1, Sim.WEEKDAY[int(q.day) % 7]], 16, C.GREEN if q.stars >= 4 else (C.AMBER if q.stars == 3 else C.RED))
+		var when: String = "上一任" if q.get("old", false) else "第 %d 周%s" % [int(q.day) / 7 + 1, Sim.WEEKDAY[int(q.day) % 7]]
+		_label(c, "%d 分 · %s · %s" % [q.stars, Sim.SEG_NAME[q.seg], when], 16, C.GREEN if q.stars >= 4 else (C.AMBER if q.stars == 3 else C.RED))
 		_label(c, q.text, 19, C.TEXT, false, true)
 	_star_part(w, h)
 	w.add_child(HSeparator.new())
@@ -1933,7 +1934,7 @@ func _tab_company(v: Node, w: Node) -> void:
 	_label(w, "分档：0–8 人不用店长，9–18 人 1 位，19–32 人 2 位，33–50 人 3 位，51–72 人 4 位，73–94 人 5 位，之后每多 22 人加 1 位。廉价小店由守店的夫妻自己管，不算。同一个区域开得越多，每家分到的客人越少；所有自己的店共用一个钱包，一家亏钱会拖累全部。", 16, C.MUTED, false, true)
 	w.add_child(HSeparator.new())
 	_label(w, "替业主管酒店", 20, C.AMBER, true)
-	_label(w, "经营满半年，平均评分到 3.8，就会有业主找上门，弹出卡片。钱由业主出，你只拿管理费，最多 %d 家。" % Sim.MANAGED_MAX, 16, C.MUTED, false, true)
+	_label(w, "经营满半年，评分高于同档期待约 0.4 分，就会有业主找上门，弹出卡片。钱由业主出，你只拿管理费，最多 %d 家。" % Sim.MANAGED_MAX, 16, C.MUTED, false, true)
 
 
 func _hotel_card(v: Node, h: Dictionary) -> void:
