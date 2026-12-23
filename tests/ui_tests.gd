@@ -394,7 +394,9 @@ func _test_company() -> void:
 	await tap_text("下一步")
 	await type_name("江畔客栈")
 	await tap_text("下一步：选员工")
-	await tap(f.buttons().filter(func(b): return "店长" in b.text)[1])
+	var who: Dictionary = ui.sim.candidates()[1]
+	check(Sim.mgr_lines(who).all(func(x): return x in f.look()), "选店长时写明每位的性格")
+	await tap(f.buttons().filter(func(b): return b.text == "选")[1])
 	check(not "还差 1 位" in f.look(), "选了店长以后，不再提示还差一位")
 	await tap_text("签下租约")
 	var h: Dictionary = ui.sim.player()
@@ -423,6 +425,11 @@ func _test_move_staff() -> void:
 	await tap_text("员工名单和挑人")
 	await tap_text("客房员工")
 	check("和%s有矛盾" % pair[1].name in f.look() and "心情 " in f.look(), "名单里写明谁和谁有矛盾、各自的心情")
+	pair[0].mood = 20.0
+	pair[1].mood = 90.0
+	ui._show_team("cleaners")
+	await f.wait()
+	check("心情 20（快干不下去了）" in f.look() and "心情 90（干劲十足）" in f.look() and "打扫快 10%" in f.look() and "打扫马虎" in f.look(), "名单按每个人的心情分档写说明")
 	await tap(f.buttons().filter(func(b): return b.text == "调店")[0])
 	check("调去哪家店" in f.look() and "地段" in f.look(), "调店时列出别的店，带地段和档位")
 	await tap(f.buttons()[0])

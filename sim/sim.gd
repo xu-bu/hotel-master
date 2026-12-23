@@ -199,7 +199,7 @@ const PERKS := {  # cost 是每人每月
 	"leave": {"name": "多给年假", "cost": 250, "mood": 5.0},
 	"party": {"name": "过节费和团建", "cost": 150, "mood": 4.0},
 }
-const MOOD_OK := 60.0
+const MOOD_OK := 70.0  # 新员工的心情；市场价工资、没有福利、不太累时也稳定在这里
 const WITHHOLD_MOOD := 30.0  # 拖欠一次工资，心情立刻下降这么多
 ## 员工性格：三项各自随机，1 和 -1 有特点，0 是普通人。效果全是自定
 const TRAIT_ODDS := 0.3  # 每一项有三成可能偏好、三成可能偏坏
@@ -219,11 +219,35 @@ const TRAITS := {
 	"sue": {1: "较真：每次欠薪有 35% 可能去申请仲裁，普通人是 10%", -1: "怕麻烦：每次欠薪只有 2% 可能去申请仲裁，普通人是 10%"},
 	"grit": {1: "扛得住压力：遇到事情，自己的心情掉得慢一半，涨回来快一半", -1: "玻璃心：遇到事情，自己的心情掉得快一半，涨回来慢一半"},
 }
+## 店长性格：四项各自随机，1 和 -1 有特点，0 没有，和工资、水平无关。效果全是自定，只影响他管的那家店
+## mood 全店心情目标加多少，feud 每月的员工关系里闹矛盾的可能加多少，waste 用品和水电多花几成，slow 打扫慢几成
+const MGR_TRAITS := {
+	"lead": {1: {"mood": 6.0, "text": "会带人：全店员工心情高 6"}, -1: {"mood": -12.0, "text": "爱骂人：全店员工心情低 12"}},
+	"peace": {1: {"feud": -0.25, "text": "会调解：员工闹矛盾的可能从五成降到两成五"}, -1: {"feud": 0.25, "text": "偏心：员工闹矛盾的可能从五成升到七成五"}},
+	"thrift": {1: {"waste": -0.08, "mood": -5.0, "text": "抠门：用品和水电省 8%，但全店员工心情低 5"}, -1: {"waste": 0.08, "mood": 3.0, "text": "大手大脚：用品和水电多花 8%，全店员工心情高 3"}},
+	"watch": {1: {"slow": -0.08, "text": "盯得紧：打扫快 8%"}, -1: {"slow": 0.08, "text": "甩手掌柜：打扫慢 8%"}},
+}
 const SURNAMES := ["王", "李", "张", "陈", "林", "徐", "吴", "周", "沈", "朱", "胡", "郑", "叶", "方", "俞", "钱"]
 const GIVEN := ["小丽", "建国", "阿芳", "志强", "晓燕", "海波", "秀英", "文杰", "春梅", "国平", "佳怡", "永康", "红霞", "思远", "美娟", "立新"]
 const ARBITRATION_COMP := 0.25  # 和解时按欠薪支付的经济补偿
 const ARBITRATION_LEGAL := 5000.0
 const MOOD_BAD := 45.0
+const MOOD_BAD_SCORE := 1.2  # 心情是 0 的员工接待的客人，打分再低多少；45 是 0，中间按比例算
+const MOOD_GREAT := 80.0  # 到这个心情，这个人干活有额外的好处
+const HAPPY_FAST := 0.10  # 客房员工打扫快几成
+const HAPPY_SCORE := 0.2  # 接待的客人打分高多少
+const HAPPY_CARE := 0.10  # 维修工让设备和房间老化慢几成
+const PRAISE_ODDS := 0.005  # 干劲十足的员工接待一位住客，被点名表扬的可能
+const COMPLAIN_ODDS := 0.025  # 心情是 0 的员工接待一位住客，被投诉的可能；45 是 0，中间按比例算
+const PRAISE_REVIEWS := 3  # 点名表扬带来几条五星好评
+## 心情分五档。text 是全店平均落在这一档时的说明，desk / cleaners / tech 是一个人落在这一档时的说明
+const MOOD_TIERS := [
+	{"from": 0.0, "name": "快干不下去了", "text": "随时有人辞职，客人常常投诉，评分大跌。", "desk": "随时可能辞职，容易和客人吵架，客人打分很低", "cleaners": "随时可能辞职，打扫马虎，容易被投诉，客人打分很低", "tech": "随时可能辞职"},
+	{"from": 30.0, "name": "不开心", "text": "有人想辞职，会怠慢客人，评分下降，客人越多投诉越多。", "desk": "想辞职，对客人爱理不理，客人打分低，可能被投诉", "cleaners": "想辞职，打扫马虎，客人打分低，可能被投诉", "tech": "想辞职"},
+	{"from": MOOD_BAD, "name": "没精神", "text": "辞职的人变多，客人打分稍低。", "desk": "比平时更想走，客人打分稍低", "cleaners": "比平时更想走，客人打分稍低", "tech": "比平时更想走"},
+	{"from": 60.0, "name": "心情不错", "text": "正常干活，偶尔有人辞职。到 80 会有额外的好处。", "desk": "正常干活，到 80 有额外的好处", "cleaners": "正常干活，到 80 有额外的好处", "tech": "正常干活，到 80 有额外的好处"},
+	{"from": MOOD_GREAT, "name": "干劲十足", "text": "很少有人辞职，打扫更快，打分更高，设备老化更慢，还会有客人点名表扬。", "desk": "很少想走，客人打分高 0.2，还可能点名表扬，带来好评", "cleaners": "很少想走，打扫快 10%，客人打分高 0.2，还可能点名表扬", "tech": "很少想走，设备和房间老化慢 10%"},
+]
 const TURNOVER := 0.2018  # 心情一般时，一年里走掉的员工比例
 const KEEP_BONUS := 2000
 const KEEP_MOOD := 12.0  # 拿了留人奖金，这个人心情好多少
@@ -1486,8 +1510,8 @@ func outlook(lot: Dictionary, style := "") -> Dictionary:
 			best = {"profit": profit, "price": price, "occ": occ, "revenue": nights * price}
 	for k in ["profit", "revenue"]:
 		best[k] = per_month(best[k])
-	best.low = minf(best.profit * 0.3, best.profit * 1.4)
-	best.high = maxf(best.profit * 0.3, best.profit * 1.4)
+	best.low = minf(best.profit * 0.3, best.profit * 1.55)
+	best.high = maxf(best.profit * 0.3, best.profit * 1.55)
 	return best
 
 
@@ -1504,8 +1528,8 @@ func run_rate(h := player()) -> Dictionary:
 	var last: Dictionary = h.report.week
 	var fee := float(last.commission) / maxf(1.0, float(last.revenue))
 	var rent := rent_week(h) if h.owned else float(h.rent) * 7.0 / 30.0  # 免租期早晚会结束
-	var out := {"revenue": revenue, "variable": revenue * fee + nights * (SUPPLY_NIGHT + int(TIERS[h.grade].get("supply", 0))), "rent": rent, "wages": wages_week(h),
-		"other": fixed_week(h) + (UTIL_ROOM_WEEK + gear_sum(h, "week") + MAINT_COST[upkeep(h)] + MEMBER_WEEK[h.policy.member]) * int(h.rooms) + (LIFT_WEEK if h.lift else 0)}
+	var out := {"revenue": revenue, "variable": revenue * fee + nights * (SUPPLY_NIGHT + int(TIERS[h.grade].get("supply", 0))) * waste_of(h), "rent": rent, "wages": wages_week(h),
+		"other": fixed_week(h) + ((UTIL_ROOM_WEEK + gear_sum(h, "week")) * waste_of(h) + MAINT_COST[upkeep(h)] + MEMBER_WEEK[h.policy.member]) * int(h.rooms) + (LIFT_WEEK if h.lift else 0)}
 	for k in out:
 		out[k] = per_month(out[k])
 	out.profit = out.revenue - out.variable - out.rent - out.wages - out.other
@@ -1647,8 +1671,34 @@ func _person(_role: String, plain := false, r: RandomNumberGenerator = null) -> 
 	var p := {"name": SURNAMES[r.randi() % SURNAMES.size()] + GIVEN[r.randi() % GIVEN.size()], "day": int(s.day) - (TRAIT_DAYS if plain else 0), "mood": MOOD_OK}
 	for k in TRAITS:
 		var x := r.randf()
-		p[k] = 0 if plain else (1 if x < TRAIT_ODDS else (-1 if x > 1.0 - TRAIT_ODDS else 0))
+		p[k] = 0 if plain else _trait(x)
 	return p
+
+
+static func _trait(x: float) -> int:
+	return 1 if x < TRAIT_ODDS else (-1 if x > 1.0 - TRAIT_ODDS else 0)
+
+
+## 这位店长的特点，每条写明好处或坏处
+static func mgr_lines(who: Dictionary) -> Array:
+	var out: Array = []
+	for k in MGR_TRAITS:
+		if int(who.get(k, 0)) != 0:
+			out.append(MGR_TRAITS[k][int(who[k])].text)
+	return out if not out.is_empty() else ["普通人：没有特别的好处或坏处"]
+
+
+## 店长的性格对这家店的 key（mood / feud / waste / slow）加多少；没有店长是 0
+static func mgr_sum(h: Dictionary, key: String) -> float:
+	var t := 0.0
+	for k in MGR_TRAITS:
+		t += float(MGR_TRAITS[k].get(int(h.mgr.get(k, 0)), {}).get(key, 0.0))
+	return t
+
+
+## 用品和水电是正常的几倍
+func waste_of(h: Dictionary) -> float:
+	return 1.0 + float(chaos(h).get("waste", 0.0)) + mgr_sum(h, "waste")
 
 
 ## 名单和人数对齐：多了人就补一个随机的，少了人就去掉最晚来的
@@ -1683,6 +1733,30 @@ func _mean_mood(h: Dictionary) -> void:
 	var list := people_of(h)
 	if not list.is_empty():
 		h.mood = list.reduce(func(t, p): return t + float(p.mood), 0.0) / list.size()
+
+
+## 这个心情在 MOOD_TIERS 的哪一档
+static func mood_tier(mood: float) -> Dictionary:
+	var now: Dictionary = MOOD_TIERS[0]
+	for t in MOOD_TIERS:
+		if mood >= float(t.from):
+			now = t
+	return now
+
+
+## 这些人里，几成干劲十足
+static func happy_share(list: Array) -> float:
+	return list.filter(func(p): return float(p.mood) >= MOOD_GREAT).size() / maxf(1.0, list.size())
+
+
+## 心情比 MOOD_BAD 低几成，不低就是 0
+static func mood_lack(mood: float) -> float:
+	return maxf(0.0, MOOD_BAD - mood) / MOOD_BAD
+
+
+## 每位住客有 odds 的可能时，今天的住客里至少有一位的可能
+static func any_guest(h: Dictionary, odds: float) -> float:
+	return 1.0 - pow(1.0 - odds, int(h.occupied))
 
 
 ## 心情往上（by 为正）或往下变的时候，这个人变得多快：普通人 1 倍
@@ -1775,7 +1849,7 @@ func _bond_day(day: int) -> void:
 			continue
 		var r := _rng(day, 730 + int(h.id))
 		var wait := r.randi_range(BOND_DAYS[0], BOND_DAYS[1])
-		var kind := -1 if r.randf() < 0.5 else 1
+		var kind := -1 if r.randf() < 0.5 + mgr_sum(h, "feud") else 1
 		if int(h.bond_day) < 0:  # 开业那天开始算
 			h.bond_day = day + wait
 		if day < int(h.bond_day):
@@ -2043,7 +2117,10 @@ func candidates() -> Array:
 		var r := _rng(week, 760 + k)
 		var a := snappedf(r.randf_range(0.2, 1.0), 0.2)
 		var b := snappedf(r.randf_range(0.2, 1.0), 0.2)
-		out.append({"name": MGR_NAMES[k], "price": a, "care": b, "wage": int(snappedf(5900 + (a + b) * 1800 + r.randf_range(-300, 300), 100))})
+		var who := {"name": MGR_NAMES[k], "price": a, "care": b, "wage": int(snappedf(5900 + (a + b) * 1800 + r.randf_range(-300, 300), 100))}
+		for x in MGR_TRAITS:
+			who[x] = _trait(r.randf())
+		out.append(who)
 	return out
 
 
@@ -2687,8 +2764,8 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	# 清洁：昨晚住过的房要在 14 点前打扫完
 	_sync_team(h)
 	var mess := chaos(h)
-	var eff := (1.0 - 0.45 * maxf(0.0, float(h.fatigue) - 40.0) / 60.0) * (1.0 - float(mess.get("slow", 0.0)))
-	var staff := int(h.policy.cleaners)
+	var eff := (1.0 - 0.45 * maxf(0.0, float(h.fatigue) - 40.0) / 60.0) * (1.0 - float(mess.get("slow", 0.0)) - mgr_sum(h, "slow"))
+	var staff := int(h.policy.cleaners) * (1.0 + HAPPY_FAST * happy_share(h.team.cleaners))
 	var boss := float(h.mgr.get("care", 1.0))  # 没有店长时，老板自己搭把手
 	var on_time := int(floor((staff * CLEAN_ON_TIME + OWNER_ON_TIME * boss) * eff))
 	var most := int(floor((staff * CLEAN_MAX + OWNER_MAX * boss) * eff))
@@ -2722,7 +2799,7 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	var fee := float(walkin * price) * (1.0 - direct) * rate
 	var revenue := float(walkin * price) * (1.0 - off) + corp_money
 	var credit: float = (stay.business - corp) * price * CREDIT_SHARE * kept + corp_money
-	var waste := 1.0 + float(mess.get("waste", 0.0))
+	var waste := waste_of(h)
 	var supply := (SUPPLY_NIGHT + int(TIERS[h.grade].get("supply", 0))) * waste
 	wallet(h).cash = int(round(float(wallet(h).cash) + revenue - fee - credit - housed * supply))
 	w.corp += corp
@@ -2792,7 +2869,7 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	if h.lift:
 		h.lift_wear = minf(100.0, float(h.lift_wear) + 0.16)
 		h.lift_broken = maxi(0, int(h.lift_broken) - 1)
-	var worn := 1.0 + NO_TECH * short_share("tech", h)
+	var worn := 1.0 + NO_TECH * short_share("tech", h) - HAPPY_CARE * happy_share(h.team.tech)
 	h.cond = clampf(float(h.cond) + MAINT_COND[upkeep(h)] * worn * (VIRAL_WEAR if h.viral else 1.0), 20.0, 100.0)
 	_fame_day(h)
 	h.wear = clampf(float(h.wear) + MAINT_WEAR[upkeep(h)] * worn, 0.0, 100.0)
@@ -2986,7 +3063,7 @@ func _reviews(h: Dictionary, day: int, price: int, stay: Dictionary, late: int, 
 			var who: Dictionary = faces[k] if not faces.is_empty() else {}
 			var mood := float(who.get("mood", h.mood))
 			var face := int(who.get("serve", 0)) if luck < SERVE_ODDS else 0
-			var score := base + bonus + (mood - MOOD_OK) / 160.0 + float(SERVE_SCORE.get(face, 0.0)) + r.randfn(0.0, 0.45)
+			var score := base + bonus + (mood - MOOD_OK) / 160.0 + (HAPPY_SCORE if mood >= MOOD_GREAT else 0.0) - MOOD_BAD_SCORE * mood_lack(mood) + float(SERVE_SCORE.get(face, 0.0)) + r.randfn(0.0, 0.45)
 			var gripes: Array = []
 			var over_price := (price - fair) / fair
 			score -= clampf(over_price, -0.25, 0.8) * (1.6 if seg == "business" else 2.4)
@@ -3592,7 +3669,7 @@ func mood_target(h: Dictionary) -> float:
 	for k in h.perks:
 		t += float(PERKS[k].mood)
 	if not h.mgr.is_empty():
-		t += (float(h.mgr.care) - 0.5) * 12.0
+		t += (float(h.mgr.care) - 0.5) * 12.0 + mgr_sum(h, "mood")
 	if h.get("arrears", false):
 		t -= 12.0  # 欠薪没结清前，员工不会马上当没事发生
 	if overtime(h):
@@ -3635,6 +3712,7 @@ func _mood_day(h: Dictionary, day: int) -> void:
 	var r := _rng(day, 600 + int(h.id))
 	var roll := r.randf()
 	var bad := r.randf()
+	var praise := r.randf()
 	for p in list:  # 每个人想不想走，看自己的心情
 		roll -= TURNOVER / 365.0 * exp((MOOD_OK - float(p.mood)) / 18.0)
 		if roll >= 0.0:
@@ -3646,14 +3724,18 @@ func _mood_day(h: Dictionary, day: int) -> void:
 			"options": ["给 ¥%s 奖金留人（多半会留下）" % money(KEEP_BONUS), "让%s走" % p.name],
 		})
 		return
+	# 每位住客随机碰上一名前台或客房员工，看那个人的心情。住的客人越多，越容易有人投诉或表扬。一天最多各一次
 	var faces: Array = h.team.desk + h.team.cleaners
-	var lack := 0.0
-	var worst := {}
-	for p in faces:
-		lack += maxf(0.0, MOOD_BAD - float(p.mood)) / MOOD_BAD / faces.size()
-		if worst.is_empty() or float(p.mood) < float(worst.mood):
-			worst = p
-	if bad < lack * 0.08 and int(h.occupied) > 0:
+	if praise < any_guest(h, PRAISE_ODDS * happy_share(faces)):
+		var stars: Array = faces.filter(func(p): return float(p.mood) >= MOOD_GREAT)
+		var star: Dictionary = stars[r.randi() % stars.size()]
+		var who := ("前台" if star in h.team.desk else "客房员工") + str(star.name)
+		_add_reviews(h, day, 5.0 * PRAISE_REVIEWS, PRAISE_REVIEWS)
+		_quote(h, day, SEGMENTS[r.randi() % SEGMENTS.size()], 5, [], r, false, who)
+		s.news.append(_tag(h) + "客人点名表扬%s，多了 %d 条五星好评。" % [who, PRAISE_REVIEWS])
+	var lacks := faces.map(func(p): return mood_lack(p.mood))
+	if bad < any_guest(h, COMPLAIN_ODDS * lacks.reduce(func(sum, x): return sum + x, 0.0) / maxf(1.0, faces.size())):
+		var worst: Dictionary = faces[r.rand_weighted(PackedFloat32Array(lacks))]
 		var kind := "rude" if worst in h.team.desk else "dirty"
 		var cost := int(price_on(h, day) * 2 + 600)
 		_mood_event(h, {

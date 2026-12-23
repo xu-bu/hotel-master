@@ -236,6 +236,10 @@ func _run() -> void:
 	ui.sim.s.bonds = [{"a": int(crew[0].id), "b": int(crew[1].id), "kind": -1}] if crew.size() > 1 else []
 	await press("员工名单和挑人")
 	await shot("28b_team")
+	for i in crew.size():
+		crew[i].mood = [90.0, 72.0, 22.0][i % 3]
+	ui._show_team("desk")
+	await shot("28c_moods")
 	ui.sim.s.bonds = []
 	await press("关闭")
 	var promo: Dictionary = ui.sim.player()
@@ -261,7 +265,8 @@ func _run() -> void:
 	expand_box.text = "江畔客栈"
 	expand_box.text_changed.emit(expand_box.text)
 	await press("下一步：选员工")
-	await finger.tap(finger.buttons().filter(func(b): return "店长" in b.text)[0])
+	await finger.tap(finger.buttons().filter(func(b): return b.text == "选")[0])
+	ui.find_children("*", "ScrollContainer", true, false).map(func(x): x.scroll_vertical = 2000)
 	await shot("31_expand_crew")
 	await press("签下租约")
 	await press("开业")

@@ -69,7 +69,7 @@ func crew(sim, lot: int, mgr := true) -> Dictionary:
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood, _wage_delay, _people, _bonds, _short_staff], [_renovation, _reopen, _stars, _fame, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here], [_manager_tiers, _managers, _gear, _managed, _mood, _wage_delay, _people, _bonds, _short_staff, _mood_tiers, _mgr_traits], [_renovation, _reopen, _stars, _fame, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -751,7 +751,7 @@ func _mood() -> void:
 			stars += a.rating(h) / 12.0
 		end[kind] = [mood, stars, quits, gripes]
 		print("  %s：心情 %d，评分 %.2f，12 局一年里提出辞职 %d 次，投诉 %d 次" % [kind, mood, stars, quits, gripes])
-	check(end.bad[0] < Sim.MOOD_BAD and end.good[0] > end.mid[0] + 10.0, "工资福利好，心情就好；又累又少给钱，心情很差")
+	check(end.bad[0] < end.mid[0] - 10.0 and end.good[0] > end.mid[0] + 10.0, "工资福利好，心情就好；又累又少给钱，心情很差")
 	check(end.good[1] > end.bad[1] + 0.2, "心情反映到评分上")
 	check(end.bad[2] > end.mid[2] * 2 and end.bad[3] > 5 and end.good[3] == 0, "心情差才有投诉，辞职也更多")
 	check(end.mid[2] >= 2 and end.mid[2] <= 16, "心情一般时一年约两成人辞职（3 个人 × 12 局，应在 7 次左右）")
@@ -940,6 +940,104 @@ func _people() -> void:
 			b._reviews(bh, int(b.s.day), int(b.fair_price(bh)), {"business": 5, "family": 5}, 0, rng)
 		wrote[g] = bh.reviews.reduce(func(t, x): return t + x[2], 0) / 2000.0
 	check(wrote[0] > 0.02 and wrote[0] < 0.12 and wrote[1] > 0.2 and absf(wrote[1] - wrote[2]) < 0.03 and absf(wrote[2] - wrote[3]) < 0.03, "留下评价的客人：破旧 %.0f%%，廉价 %.0f%%，简装 %.0f%%，中档 %.0f%%" % [wrote[0] * 100, wrote[1] * 100, wrote[2] * 100, wrote[3] * 100])
+
+
+## 店长性格：影响心情、矛盾、用品花费和打扫
+func _mgr_traits() -> void:
+	print("— 店长性格")
+	var a = start(6, 1, 900000)
+	run(a, 1)
+	var h: Dictionary = a.player()
+	var plain := {"name": "测试店长", "price": 0.6, "care": 0.6, "wage": 8000}
+	h.mgr = plain.duplicate()
+	h.fatigue = 0.0
+	var base: float = a.mood_target(h)
+	var got := []
+	for x in [["lead", 1], ["lead", -1], ["thrift", 1], ["thrift", -1]]:
+		h.mgr = plain.merged({x[0]: x[1]})
+		got.append([int(a.mood_target(h) - base), snappedf(a.waste_of(h), 0.01)])
+	check(got == [[6, 1.0], [-12, 1.0], [-5, 0.92], [3, 1.08]], "会带人、爱骂人、抠门、大手大脚：心情和用品 %s" % [got])
+	var feuds := {}
+	for v in [1, 0, -1]:
+		h.mgr = plain.merged({"peace": v})
+		var bad := 0
+		for i in 400:  # 每次都当作到了日子
+			h.bond_day = i
+			a.s.bonds = []
+			a.s.news = []
+			a._bond_day(i)
+			bad += 1 if a.s.news.any(func(t): return "闹矛盾" in t) else 0
+		feuds[v] = bad
+	check(feuds[1] in range(75, 126) and feuds[0] in range(170, 231) and feuds[-1] in range(275, 326), "400 次里闹矛盾：会调解 %d，普通 %d，偏心 %d" % [feuds[1], feuds[0], feuds[-1]])
+	var clean := {}
+	for v in [1, 0, -1]:
+		h.mgr = plain.merged({"watch": v})
+		h.policy.cleaners = 3
+		h.fatigue = 0.0
+		h.dirty = 60
+		a._hotel_day(h, int(a.s.day), 200, {"business": 0, "family": 0, "corp": 0}, RandomNumberGenerator.new())
+		clean[v] = 60 - int(h.dirty)
+	check(clean[1] > clean[0] and clean[0] > clean[-1], "一天最多打扫几间：盯得紧 %d，普通 %d，甩手掌柜 %d" % [clean[1], clean[0], clean[-1]])
+	var seen := {}
+	var told := true
+	for w in 60:
+		a.s.day = w * 7
+		for who in a.candidates():
+			for k in Sim.MGR_TRAITS:
+				seen[[k, int(who[k])]] = true
+			told = told and not Sim.mgr_lines(who).is_empty()
+	check(seen.size() == 12 and told, "每种性格都会出现，每位店长都有说明")
+
+
+## 心情分五档，干劲十足有好处；投诉和表扬按住客人数算
+func _mood_tiers() -> void:
+	print("— 心情分档")
+	check([0, 29, 30, 44, 45, 59, 60, 79, 80, 100].map(func(v): return Sim.mood_tier(v).name) == ["快干不下去了", "快干不下去了", "不开心", "不开心", "没精神", "没精神", "心情不错", "心情不错", "干劲十足", "干劲十足"], "五档的分界")
+	check(Sim.MOOD_TIERS.all(func(t): return Sim.ROLE_NAME.keys().all(func(k): return t.has(k))), "每一档、每个岗位都有说明")
+	var end := {}
+	for v in [79.0, 80.0]:
+		var a = start(3, 1, 900000)
+		var h: Dictionary = a.player()
+		a.hire("tech", h)
+		run(a, 4)
+		traits(a)
+		set_mood(a, h, v)
+		h.reviews = []
+		h.wear = 20.0
+		h.fatigue = 0.0
+		h.occupied = 9
+		h.dirty = 9
+		h.wk.score = 0.0
+		h.wk.scored = 0
+		for i in 30:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = i
+			h.dirty = 9
+			a._hotel_day(h, int(a.s.day), int(a.fair_price(h)), {"business": 5, "family": 4, "corp": 0}, rng)
+		end[v] = {"wear": h.wear - 20.0, "score": h.wk.score / h.wk.scored, "tired": h.fatigue}
+	check(end[80.0].score > end[79.0].score + 0.1, "干劲十足，客人平均打分 %.2f，差 1 点心情时 %.2f" % [end[80.0].score, end[79.0].score])
+	check(absf(end[80.0].wear / end[79.0].wear - 0.9) < 0.01, "维修工干劲十足，设备老化慢 10%")
+	var said := {}
+	for mood in [0.0, 70.0, 100.0]:
+		for guests in [0, 8, 40]:
+			var a = start(3, 1, 900000)
+			var h: Dictionary = a.player()
+			run(a, 1)
+			var bad := 0
+			var good := 0
+			for day in range(100, 1100):
+				set_mood(a, h, mood)
+				h.occupied = guests
+				a.s.event = {}
+				a.s.queue = []
+				a.s.news = []
+				a._mood_day(h, day)
+				bad += 1 if a.s.event.get("kind", "") in ["dirty", "rude"] else 0
+				good += 1 if a.s.news.any(func(x): return "点名表扬" in x) else 0
+			said[[mood, guests]] = [bad, good]
+	check(said[[0.0, 0]][0] == 0 and said[[0.0, 40]][0] > said[[0.0, 8]][0] * 2 and said[[0.0, 8]][0] > 20, "心情 0，1000 天里投诉：住 8 位 %d 次，住 40 位 %d 次" % [said[[0.0, 8]][0], said[[0.0, 40]][0]])
+	check(said[[100.0, 0]][1] == 0 and said[[100.0, 40]][1] > said[[100.0, 8]][1] * 2 and said[[100.0, 8]][1] > 10, "心情 100，1000 天里表扬：住 8 位 %d 次，住 40 位 %d 次" % [said[[100.0, 8]][1], said[[100.0, 40]][1]])
+	check(said[[70.0, 40]] == [0, 0] and said[[100.0, 40]][0] == 0 and said[[0.0, 40]][1] == 0, "心情正常时，没有投诉也没有表扬")
 
 
 ## 房间多、人太少会出问题

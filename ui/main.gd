@@ -875,16 +875,25 @@ func _crew_manager(v: Node, left: int) -> void:
 		_label(v, "全公司 %d 名员工，按规模该有 %d 位店长，现有 %d 位。超出不多，暂时没影响。" % [people, need, have], 16, C.AMBER, false, true)
 	else:
 		_label(v, "全公司 %d 名员工，%s，可以先不请。" % [people, "这个规模不用店长" if need == 0 else "现有 %d 位店长，够用" % have], 16, C.MUTED, false, true)
-	var r := _row(v)
 	var now: Dictionary = crew.get("mgr", {})
 	for who in sim.candidates():
 		var on: bool = now.get("name", "") == who.name
-		var b := _button(r, "%s\n定价 %s\n管人 %s\n¥%s/月" % [who.name, _stars(who.price), _stars(who.care), Sim.money(who.wage)], func():
+		_mgr_row(v, who, "✓ 已选" if on else "选", func():
 			crew.mgr = {} if on else who
-			show_city(), on)
-		b.add_theme_font_size_override("font_size", 16)
-		b.size_flags_horizontal = SIZE_EXPAND_FILL
-		b.disabled = not on and now.is_empty() and left < Sim.HIRE_COST
+			show_city(), not on and now.is_empty() and left < Sim.HIRE_COST, on)
+
+
+## 一位来应聘的店长：工资、水平、性格
+func _mgr_row(parent: Node, who: Dictionary, text: String, action: Callable, off: bool, on := false) -> void:
+	var r := _row(parent)
+	var c := _col(r)
+	c.size_flags_horizontal = SIZE_EXPAND_FILL
+	c.add_theme_constant_override("separation", 0)
+	_label(c, "%s，每月 %s" % [who.name, _yuan(who.wage)], 19)
+	_label(c, "定价 %s  管人 %s" % [_stars(who.price), _stars(who.care)], 16, C.MUTED)
+	for x in Sim.mgr_lines(who):
+		_label(c, x, 16, C.MUTED, false, true)
+	_button(r, text, action, on).disabled = off
 
 
 func _stars(v: float) -> String:
@@ -1418,7 +1427,7 @@ func _show_team(role := "desk") -> void:
 		_label(body, "现在没有%s。" % Sim.ROLE_NAME[role], 18, C.MUTED)
 	for i in list.size():
 		var p: Dictionary = list[i]
-		var row := _person_row(body, p, "心情 %d，来了 %d 周" % [int(p.mood), maxi(0, (int(sim.s.day) - int(p.day)) / 7)], true, "辞退", func():
+		var row := _person_row(body, p, "心情 %d（%s），来了 %d 周" % [int(p.mood), Sim.mood_tier(p.mood).name, maxi(0, (int(sim.s.day) - int(p.day)) / 7)], true, "辞退", func():
 			close_overlay()
 			_fire(role, i))
 		if not sim.transfer_targets(role, h).is_empty():
@@ -1447,12 +1456,18 @@ func _show_transfer(role: String, p: Dictionary) -> void:
 	_button(v, "取消", func(): _show_team(role))
 
 
+func _mood_color(mood: float) -> Color:
+	return C.GREEN if mood >= 60.0 else (C.AMBER if mood >= Sim.MOOD_BAD else C.RED)
+
+
 func _person_row(parent: Node, p: Dictionary, note: String, here: bool, text: String, action: Callable, off := false) -> HBoxContainer:
 	var r := _row(parent)
 	var c := _col(r)
 	c.size_flags_horizontal = SIZE_EXPAND_FILL
 	c.add_theme_constant_override("separation", 0)
 	_label(c, "%s，%s" % [p.name, note], 19)
+	if here:
+		_label(c, Sim.mood_tier(p.mood)[sim.find_person(int(p.id)).role], 16, _mood_color(p.mood), false, true)
 	for x in sim.trait_lines(p, here):
 		_label(c, x, 16, C.MUTED, false, true)
 	for tie in sim.bonds_of(sim.player(), p) if here else []:
@@ -1556,9 +1571,10 @@ func _rate_part(w: Node, h: Dictionary) -> void:
 func _mood_part(v: Node, h: Dictionary) -> void:
 	var goal: int = int(sim.mood_average_goal(h))
 	var now := int(h.mood)
-	_pair(v, "员工心情", "%d%s" % [now, "" if goal == now else " → %d" % goal], C.AMBER, true)
-	_bar(v, h.mood, C.GREEN if now >= 60 else (C.AMBER if now >= Sim.MOOD_BAD else C.RED))
-	_label(v, "太累、工资低会变差。低于 %d 会打扫马虎、怠慢客人，评分下降；越低越容易辞职。这里是全店平均，每个人的心情看上面的员工名单。" % int(Sim.MOOD_BAD), 15, C.MUTED, false, true)
+	_pair(v, "员工心情：%s" % Sim.mood_tier(h.mood).name, "%d%s" % [now, "" if goal == now else " → %d" % goal], _mood_color(h.mood), true)
+	_bar(v, h.mood, _mood_color(h.mood))
+	_label(v, Sim.mood_tier(h.mood).text, 17, _mood_color(h.mood), false, true)
+	_label(v, "太累、工资低会变差，加工资、给福利会变好。到 %d 有额外好处，低于 %d 会出事。这里是全店平均，好处和坏处都按每个人自己的心情算，看上面的员工名单。" % [int(Sim.MOOD_GREAT), int(Sim.MOOD_BAD)], 15, C.MUTED, false, true)
 	_label(v, "工资水平", 18)
 	_choices(v, Sim.PAY_NAME, int(h.policy.pay), func(i: int):
 		sim.set_pay(i)
@@ -1601,6 +1617,8 @@ func _manager_part(w: Node, h: Dictionary) -> void:
 	if not h.mgr.is_empty():
 		_pair(w, h.mgr.name, "每月 %s" % _yuan(h.mgr.wage), C.TEXT, true)
 		_pair(w, "定价 %s" % _stars(h.mgr.price), "管人 %s" % _stars(h.mgr.care))
+		for x in Sim.mgr_lines(h.mgr):
+			_label(w, x, 17, C.TEXT, false, true)
 		_label(w, "会自己招人、安排设备保养、处理突发事件。水平越低越容易判断错。", 16, C.MUTED, false, true)
 		var r := _row(w)
 		_button(r, "房价：店长定" if h.policy.auto else "房价：自己定", func():
@@ -1620,15 +1638,9 @@ func _manager_part(w: Node, h: Dictionary) -> void:
 		_shortage_note(w)
 		_label(w, "人选每周一换。", 16, C.MUTED, false, true)
 	for who in sim.candidates():
-		var r := _row(w)
-		var c := _col(r)
-		c.size_flags_horizontal = SIZE_EXPAND_FILL
-		c.add_theme_constant_override("separation", 0)
-		_label(c, "%s，每月 %s" % [who.name, _yuan(who.wage)], 19)
-		_label(c, "定价 %s  管人 %s" % [_stars(who.price), _stars(who.care)], 16, C.MUTED)
-		_button(r, "请（¥%s）" % Sim.money(Sim.HIRE_COST), func():
+		_mgr_row(w, who, "请（¥%s）" % Sim.money(Sim.HIRE_COST), func():
 			sim.hire_manager(who)
-			_did()).disabled = sim.live_cash() < Sim.HIRE_COST
+			_did(), sim.live_cash() < Sim.HIRE_COST)
 
 
 ## 全公司员工总数决定需要几位店长
@@ -2245,7 +2257,7 @@ func _hotel_card(v: Node, h: Dictionary) -> void:
 		var rec: Dictionary = h.report.rec
 		_pair(c, "上周入住 %d%%，评分 %.1f" % [int(round(rec.occ * 100)), sim.rating(h)], _yuan(rec.profit), C.GREEN if rec.profit >= 0 else C.RED)
 	_pair(c, "店长", ("没有，你亲自管" if Sim.needs_manager(h) else "不用，前台自己看店") if h.mgr.is_empty() else h.mgr.name)
-	_pair(c, "员工心情 %d" % int(h.mood), "%d 星" % h.star if int(h.star) > 0 else "没有星级", C.TEXT if float(h.mood) >= Sim.MOOD_BAD else C.RED)
+	_pair(c, "员工心情 %d，%s" % [int(h.mood), Sim.mood_tier(h.mood).name], "%d 星" % h.star if int(h.star) > 0 else "没有星级", C.TEXT if float(h.mood) >= Sim.MOOD_BAD else C.RED)
 	var today := int(sim.s.day)
 	if h.managed:
 		_pair(c, "业主：%s" % h.deal.who, "收入的 %.1f%% + 利润的 %d%%" % [h.deal.base * 100.0, int(round(h.deal.bonus * 100))])
