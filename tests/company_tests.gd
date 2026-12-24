@@ -339,6 +339,31 @@ func _two_kinds() -> void:
 	h = g.player()
 	check(h.sign == "云栖小筑" and h.bare and int(h.reno) > 0 and h.reviews.is_empty() and h.wear == 0.0, "空楼用新店名，没有旧评价，设备全新")
 	check(not g.open_hotel(h) and "完工" in g.open_blocker(h), "装修没完工不能开业")
+	var asks: Array = g.open_checks(h).map(func(c): return c.text)
+	check(asks == ["装修完工", "前台至少 %d 人" % Sim.min_desk(h), "客房员工至少 %d 人" % Sim.min_cleaners(h)], "装修期间就列出全部开业要求：%s" % "、".join(asks))
+	var early = _signed_empty(5)
+	var eh: Dictionary = early.player()
+	eh.policy.desk = 0
+	eh.policy.cleaners = 0
+	eh.mgr = {}
+	early._sync_team(eh)
+	check("前台" in early.open_blocker(eh) and "客房员工" in early.open_blocker(eh) and "装修" in early.open_blocker(eh), "缺几样就写几样：%s" % early.open_blocker(eh))
+	for i in Sim.min_desk(eh):
+		early.hire("desk", eh)
+	for i in Sim.min_cleaners(eh):
+		early.hire("cleaners", eh)
+	var who: Dictionary = early.candidates()[0]
+	check(early.hire_manager(who, eh), "装修期间也能先请店长")
+	while eh.bare:
+		early.end_day()
+		early.begin_day()
+	check(early.staff("desk", eh) == 0 and float(eh.wages_due) == 0.0 and eh.mgr.is_empty() and early.open_blocker(eh) == "", "装修完，招好的人都算数，马上能开业；之前没有算工资")
+	check(early.open_hotel(eh) and early.staff("desk", eh) == Sim.min_desk(eh) and early.staff("cleaners", eh) == Sim.min_cleaners(eh) and eh.mgr.name == who.name and eh.jobs.is_empty(), "开业当天，员工和店长一起到岗")
+	early.end_day()
+	if float(eh.wages_due) == 0.0:  # 正好碰上发薪日，已经发掉了，再看一天
+		early.begin_day()
+		early.end_day()
+	check(absf(float(eh.wages_due) - Sim.wages_week(eh) / 7.0) < 0.01, "工资从开业那天开始算：¥%d" % int(eh.wages_due))
 	check(g.warnings().any(func(x): return "免租期还剩 120 天" in x), "装修期间提醒免租期还剩几天，不说租金照付")
 	var rent := 0.0
 	for i in 17:
@@ -828,13 +853,22 @@ func _renovation() -> void:
 		var cap: float = a.cap_of(h)
 		var cash := int(a.s.co.cash)
 		var cost: int = a.renovation_cost(h, style)
-		check(cost == int(x.unit) * int(tier.area) * int(h.rooms) + Sim.lobby_cost(h, style) and Sim.lobby_cost(h, style) > 0, "%s（%s）：客房 ¥%s 加大堂 ¥%s" % [x.name, tier.name, Sim.money(Sim.rooms_cost(h, style)), Sim.money(Sim.lobby_cost(h, style))])
+		check(cost == int(tier.unit) * int(tier.area) * int(h.rooms) + Sim.lobby_cost(h, style) and Sim.lobby_cost(h, style) > 0, "%s（%s）：客房 ¥%s 加大堂 ¥%s" % [x.name, tier.name, Sim.money(Sim.rooms_cost(h, style)), Sim.money(Sim.lobby_cost(h, style))])
 		check(a.renovate(h, style) and int(a.s.co.cash) == cash - cost and not a.renovate(h), "按总价扣钱，施工中不能再开工")
 		run(a, int(tier.days) / 7 - 1)
 		check(Sim.sellable(h) == int(h.rooms) / 2 and int(h.grade) == 0, "快完工时还在施工，一半房间停售")
 		run(a, 2)
 		check(int(h.grade) == int(x.tier) and h.cond > tier.cond - 2.0 and h.style == style, "完工：房间状态 %d" % h.cond)
 		check(a.fair_price(h) > fair * tier.price and is_equal_approx(a.cap_of(h), cap * tier.price), "合理价 ¥%d → ¥%d，上限 ¥%d → ¥%d" % [fair, a.fair_price(h), cap, a.cap_of(h)])
+	for i in range(1, Sim.TIERS.size()):
+		var kin: Array = Sim.STYLES.keys().filter(func(k): return int(Sim.STYLES[k].tier) == i)
+		var same := {}
+		for k in kin:
+			var b = start(2, 3, 20900000)
+			var bh: Dictionary = b.player()
+			bh.merge({"style": k, "grade": i, "cond": 90.0}, true)
+			same[[b.renovation_cost(bh, k), Sim.reno_days(k), b.fair_price(bh), b.cap_of(bh), b._utility(bh, "business", 300.0, false), b._utility(bh, "family", 300.0, false), Sim.photo_power(bh)]] = 1
+		check(same.size() == 1, "%s的 %d 种风格，造价、工期、房价、吸引力和推广效果都一样" % [Sim.TIERS[i].name, kin.size()])
 	check(seen.size() == 6 and seen[1] == 1 and range(2, 7).all(func(i): return seen[i] >= 2), "六档，廉价只有招待所一种，其他都有两种以上的风格")
 	for i in [3, 4, 5]:
 		for k in ["price", "pull", "days", "points"]:
@@ -1791,9 +1825,11 @@ func _poke(g, r: RandomNumberGenerator) -> void:
 			g.toggle_perk(Sim.PERKS.keys()[r.randi() % 4])
 			g.apply_star(r.randi_range(3, 5))
 			g.set_policy(p)
-		11: g.borrow(mini(50000, g.credit_line()), r.randf() < 0.5)
+		11:
+			var months: int = Sim.TERMS[r.randi() % 3]
+			g.borrow(mini(50000, g.credit_line(months)), months)
 		12: g.repay(0) if not g.s.co.loans.is_empty() else null
-		13: g.buy_building(true)
+		13: g.buy_building(Sim.BUY_TERMS[r.randi() % 2])
 		14: g.start_floor()
 		15: g.start_lift()
 		16:

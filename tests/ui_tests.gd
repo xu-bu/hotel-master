@@ -301,7 +301,7 @@ func _test_staff() -> void:
 	check("招聘广告" in f.look() and "工服" in f.look() and "培训" in f.look(), "写明招聘费花在哪")
 	var hire := func(): return f.buttons().filter(func(b): return b.text == "招" and not b.disabled)
 	await tap(hire.call()[1])
-	check(ui.overlay != null and "%s，已招，还没到岗" % people[1].name in f.look() and absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "招第二个人，扣一次招聘费，还能接着招")
+	check(ui.overlay != null and "%s，已招，开业当天到岗" % people[1].name in f.look() and absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "招第二个人，扣一次招聘费，还能接着招")
 	await tap(hire.call()[0])
 	await tap(f.buttons().filter(func(b): return b.text == "取消")[0])
 	check(ui.sim.hiring("desk") == 1 and ui.sim.player().jobs[-1].who.name == people[0].name and absf(ui.sim.live_cash() - cash + Sim.HIRE_COST) < 1.0, "取消先招的那个，留下后招的，钱退了")
@@ -749,6 +749,8 @@ func _test_photos() -> void:
 	for x in [["", "前台"], ["hostel_old", "前台"], ["clean", "大堂"], ["grand_old", "大堂"]]:
 		var names: Array = Photos.pages(x[0], {}).filter(func(p): return p[0] == "lobby")
 		check(names.is_empty() or names[0][1] == x[1], "“%s”的那张叫%s" % [x[0], x[1]], true)
+	for k in Sim.STYLES:
+		check(Photos.lobby_file(k + "_old") == k + ("/lobby.png" if k == "hostel" else "/lobby_old.png") and Photos.lobby_file(k) == k + "/lobby.png", "%s旧了以后，大堂换成老化的照片；前台不换" % Sim.STYLES[k].name, true)
 	check(Photos.sign_lines("梧桐里 7 号", Vector2(600, 450)) == ["梧桐里", "7号"] and Photos.sign_lines("云栖小筑", Vector2(1400, 450)) == ["云栖小筑"], "方招牌写两行，宽招牌写一行")
 	for look in Photos.LOOKS:
 		var shot: Dictionary = Photos.LOOKS[look]
@@ -861,6 +863,7 @@ func _test_two_kinds() -> void:
 	var h: Dictionary = ui.sim.player()
 	check(h.sign == "云栖小筑" and h.reno_kind == "designer" and h.bare and absf(before - ui.sim.live_cash({}) - cost) < 2.0, "用手指给空楼起名、选设计师风格，签约开工")
 	check(f.find("开业").disabled, "装修期间不能开业")
+	check("开业要求" in f.look() and "装修完工" in f.look() and "前台至少" in f.look() and "客房员工至少" in f.look(), "装修期间就把装修和要招的人一次列全")
 	h.reno = 1
 	ui.sim._reno_day(h)
 	var looks: Array = [ui.Photos.look_of(h)]
@@ -892,7 +895,7 @@ func _test_styles() -> void:
 	ui.show_manage(ui.tab)
 	await f.wait()
 	await tap_text("选档次和风格")
-	check(f.find("简装") == null and f.find("中档") != null and f.find("高档") != null and f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "wood"))) != null, "现在是中档，不列简装，从中档开始选")
+	check(f.find("简装") == null and f.find("中档") != null and f.find("高档") != null and f.find("选日式原木") != null, "现在是中档，不列简装，从中档开始选")
 	h.grade = 0
 	h.style = ""
 	ui.show_manage(ui.tab)
@@ -904,9 +907,9 @@ func _test_styles() -> void:
 		for k in Sim.STYLES:
 			if int(Sim.STYLES[k].tier) == i:
 				check(Sim.STYLES[k].name in f.look() and Sim.money(Sim.lobby_cost(h, k)) in f.look(), "%s列出了%s，写明大堂的钱" % [Sim.TIERS[i].name, Sim.STYLES[k].name], true)
-	check("只有景区" in f.look() and f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "garden"))).disabled, "这栋楼不能改度假村，写明原因")
+	check("只有景区" in f.look() and f.find("选江南园林").disabled and Sim.money(ui.sim.renovation_cost(h, "garden")) in f.look(), "这栋楼不能改度假村，写明原因")
 	await tap_text("高档")
-	await tap(f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "chinese"))))
+	await tap(f.find("选新中式"))
 	check("新中式" in f.look() and "大堂" in f.look(), "确认框写明选的风格和大堂的钱")
 	check("要重新开店吗" in f.look() and f.find("沿用旧店") != null, "开工前问要不要重新开店")
 	await tap_text("重新开店")
@@ -924,7 +927,7 @@ func _test_styles() -> void:
 	await f.wait()
 	await tap_text("选档次和风格")
 	await tap_text("高档")
-	await tap(f.find("¥%s" % Sim.money(ui.sim.renovation_cost(h, "chinese"))))
+	await tap(f.find("选新中式"))
 	await tap_text("沿用旧店")
 	check(h.reno_kind == "chinese" and h.reopen == "", "也可以沿用旧店开工")
 

@@ -29,7 +29,7 @@ const GROW := {
 	"借钱买楼": {"buy": true, "borrow": true},
 	"买楼再加盖": {"buy": true, "floors": true},
 	"借满一路加盖": {"buy": true, "borrow": true, "floors": true, "greedy": true},
-	"浮动利率加盖": {"buy": true, "borrow": true, "floors": true, "greedy": true, "float": true},
+	"一年期借钱加盖": {"buy": true, "borrow": true, "floors": true, "greedy": true, "short": true},
 }
 
 
@@ -123,19 +123,19 @@ static func staff_up(sim, cleaners: int) -> void:
 
 
 static func _grow(sim, h: Dictionary, st: Dictionary) -> void:
-	var fixed: bool = not st.get("float", false)
+	var months: int = sim.TERMS[0] if st.get("short", false) else sim.TERM_MONTHS
 	var spare := 25000 if st.get("greedy", false) else 60000
 	if st.get("buy", false) and not h.owned:
 		var gap: int = sim.cash_to_buy(h) + spare - int(sim.s.co.cash)
-		if gap > 0 and st.get("borrow", false) and sim.credit_line() >= gap:
-			sim.borrow(gap, fixed)
+		if gap > 0 and st.get("borrow", false) and sim.credit_line(months) >= gap:
+			sim.borrow(gap, months)
 		if int(sim.s.co.cash) >= sim.cash_to_buy(h) + spare:
-			sim.buy_building(fixed)
+			sim.buy_building()
 	if st.get("floors", false) and h.owned:
 		var lift_next: bool = not h.lift and (int(h.floors) >= 3 or (not h.build.is_empty() and h.build.stage == "wait_lift"))
 		var need: int = (sim.LIFT_COST if lift_next else sim.floor_cost(h)) + spare
-		if int(sim.s.co.cash) < need and st.get("borrow", false) and sim.credit_line() >= need - int(sim.s.co.cash):
-			sim.borrow(need - int(sim.s.co.cash), fixed)
+		if int(sim.s.co.cash) < need and st.get("borrow", false) and sim.credit_line(months) >= need - int(sim.s.co.cash):
+			sim.borrow(need - int(sim.s.co.cash), months)
 		if int(sim.s.co.cash) >= need:
 			if lift_next:
 				sim.start_lift()

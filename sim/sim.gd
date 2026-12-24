@@ -89,11 +89,15 @@ const OWNER_MAX := 4.0
 
 # 银行
 const DSCR_MIN := 1.2  # 连续两个月低于它，银行收回贷款
-const TERM_MONTHS := 36  # 经营贷款期限
+const TERMS := [12, 36, 60]  # 经营贷款可选的期限。法规：以三年为原则，最长五年
+const TERM_MONTHS := 36
+const BUY_TERMS := [120, 180]  # 买楼贷款可选的期限。法规：一般不超过 10 年，最长 15 年
 const MORTGAGE_MONTHS := 180
 const MORTGAGE_LTV := 0.70
-const FLOAT_SPREAD := 0.015  # 浮动利率 = 基准 + 1.5%，每月跟着变
-const FIXED_SPREAD := 0.030  # 固定利率 = 基准 + 3%，签约时锁定
+# 利率 = 基准 + 加点，依据见 DATA.md。一年期的固定，每月只付利息，到期一次还本金；更长的浮动，每满一年按当时的基准调一次，每月还本付息
+const LONG_BASE := 0.005  # 五年和更长的贷款，基准高 0.5%（真实的 5 年期 LPR 是 3.5%，1 年期 3.0%）
+const SPREAD := 0.010  # 经营贷款
+const BUY_SPREAD := 0.005  # 买楼贷款有整栋楼抵押，加点少一些
 
 # 买楼和扩建（只有自己的楼才能扩建）
 const PRICE_MONTHS := 300  # 楼价 = 月租 × 300（25 年租金）× 经济周期，依据见 DATA.md
@@ -133,11 +137,10 @@ const ADS := {
 }
 const BOOST_DAYS := 14  # 笔记发出后多少天内，买流量才有用
 const AD_HIT := 0.08  # 一次推广碰上爆款的机会，爆款涨三倍
-const PHOTO := {"": 0.1, "hostel": 0.2, "clean": 0.6, "nordic": 0.8, "loft": 1.0, "business": 0.4, "wood": 0.9, "luxe": 1.0, "chinese": 1.1, "designer": 1.5, "grand": 1.0, "heritage": 1.2, "lakeside": 1.3, "garden": 1.4}  # 哪种风格好拍照
 const FAME_FADE := 0.012  # 每天自己掉的比例，一周约 8%
 const FAME_PULL := 0.20  # 人气 100 时多出来的吸引力
 # 低于简装的店推广：照片修得好看，人气照样涨、客人变多，但冲着照片来的人多半觉得上当
-const LURE_PHOTO := 0.6  # 照片修过以后，和清新简约一样好拍
+const LURE_PHOTO := 0.6  # 照片修过以后，比简装略差一点
 const LURE_PULL := 3.0  # 人气 100、评分普通时，冲着照片来的人是平常客人的几倍
 const LURE_ODDS := 0.8  # 冲着照片来的人里，觉得上当、一定会留一星评价的比例
 const VIRAL_AT := 70.0
@@ -155,31 +158,32 @@ const CORP_NAMES := ["一家软件公司", "一家医药公司", "一家设计�
 ## h.grade 是第几档。0 是最差的破旧档：上一任老板留下的样子，自己不能选。破旧是用旧了的经济型，按经济型算价；廉价是招待所，房价按一星和二星的真实差距算，所以比破旧还便宜。
 ## price 是合理价和房价上限的倍数（杭州各档平均房价之比）；pull 是按合理价卖时多出来的吸引力（由各档入住率反推）；
 ## area 是每间房要装修的面积（平方米），public 是大堂和公共区域相对经济型的倍数；
+## unit 是每平方米造价；business / family 是对两类客人的额外吸引力，photo 是好不好拍照；
 ## supply 是每间夜多花的服务和用品钱；cond 是完工后的房间状态；points 是评星的设施分
 const TIERS := [
-	{"name": "破旧", "price": 1.0, "pull": 0.0, "points": 150},
-	{"name": "廉价", "days": 21, "cond": 82.0, "price": 0.66, "pull": -0.12, "area": 22, "public": 1.0, "supply": -20, "points": 175, "has": "刷墙、换床和灯，卫生间和空调留用"},
-	{"name": "简装", "days": 28, "cond": 88.0, "price": 1.0, "pull": 0.0, "area": 22, "public": 1.0, "supply": 0, "points": 200, "has": "大堂翻新，空调和水管留用"},
-	{"name": "中档", "days": 56, "cond": 95.0, "price": 1.95, "pull": 0.01, "area": 22, "public": 1.0, "supply": 320, "points": 280, "fac": {"breakfast": "basic"}, "has": "新大堂、早餐厅、新空调"},
-	{"name": "高档", "days": 120, "cond": 98.0, "price": 2.54, "pull": 0.12, "area": 28, "public": 2.0, "supply": 375, "points": 380, "fac": {"breakfast": "basic", "gym": "basic"}, "has": "大堂吧、餐厅、会议室、健身房"},
-	{"name": "顶奢", "days": 240, "cond": 100.0, "price": 3.38, "pull": 0.21, "area": 28, "public": 3.0, "supply": 330, "points": 480, "fac": {"breakfast": "luxe", "gym": "luxe"}, "has": "豪华大堂、中西餐厅、宴会厅、水疗"},
-	{"name": "度假村", "days": 300, "cond": 100.0, "price": 3.38, "pull": 0.21, "area": 35, "public": 4.0, "supply": 250, "points": 480, "fac": {"breakfast": "luxe", "pool": "luxe"}, "has": "庭院、泳池、中西餐厅、水疗"},
+	{"name": "破旧", "business": 0.0, "family": 0.0, "photo": 0.1, "price": 1.0, "pull": 0.0, "points": 150},
+	{"name": "廉价", "unit": 150, "business": 0.0, "family": 0.0, "photo": 0.2, "days": 21, "cond": 82.0, "price": 0.66, "pull": -0.12, "area": 22, "public": 1.0, "supply": -20, "points": 175, "has": "刷墙、换床和灯，卫生间和空调留用"},
+	{"name": "简装", "unit": 600, "business": 0.1, "family": 0.06, "photo": 0.7, "days": 28, "cond": 88.0, "price": 1.0, "pull": 0.0, "area": 22, "public": 1.0, "supply": 0, "points": 200, "has": "大堂翻新，空调和水管留用"},
+	{"name": "中档", "unit": 2200, "business": 0.14, "family": 0.13, "photo": 0.8, "days": 56, "cond": 95.0, "price": 1.95, "pull": 0.01, "area": 22, "public": 1.0, "supply": 320, "points": 280, "fac": {"breakfast": "basic"}, "has": "新大堂、早餐厅、新空调"},
+	{"name": "高档", "unit": 5500, "business": 0.15, "family": 0.16, "photo": 1.2, "days": 120, "cond": 98.0, "price": 2.54, "pull": 0.12, "area": 28, "public": 2.0, "supply": 375, "points": 380, "fac": {"breakfast": "basic", "gym": "basic"}, "has": "大堂吧、餐厅、会议室、健身房"},
+	{"name": "顶奢", "unit": 14200, "business": 0.17, "family": 0.14, "photo": 1.2, "days": 240, "cond": 100.0, "price": 3.38, "pull": 0.21, "area": 28, "public": 3.0, "supply": 330, "points": 480, "fac": {"breakfast": "luxe", "gym": "luxe"}, "has": "豪华大堂、中西餐厅、宴会厅、水疗"},
+	{"name": "度假村", "unit": 14200, "business": 0.07, "family": 0.22, "photo": 1.3, "days": 300, "cond": 100.0, "price": 3.38, "pull": 0.21, "area": 35, "public": 4.0, "supply": 250, "points": 480, "fac": {"breakfast": "luxe", "pool": "luxe"}, "has": "庭院、泳池、中西餐厅、水疗"},
 ]
-## 每档有几种风格。unit 是每平方米造价，business / family 是风格对两类客人的额外吸引力
+## 每档有几种风格。风格只影响外观；造价和收益都看档次（用户要求）
 const STYLES := {
-	"hostel": {"name": "招待所", "tier": 1, "unit": 150, "business": 0.0, "family": 0.0, "note": "白墙、木板床、热水瓶。床单等客人走了才换"},
-	"clean": {"name": "清新简约", "tier": 2, "unit": 600, "business": 0.04, "family": 0.12, "note": "白墙浅色家具，家庭客略喜欢"},
-	"loft": {"name": "工业风", "tier": 2, "unit": 1000, "business": 0.17, "family": 0.0, "note": "水泥和铁管，年轻商务客喜欢"},
-	"nordic": {"name": "北欧简约", "tier": 3, "unit": 2000, "business": 0.12, "family": 0.12, "note": "明亮舒服，谁都不讨厌"},
-	"business": {"name": "现代商务", "tier": 3, "unit": 2200, "business": 0.24, "family": 0.0, "note": "好书桌、好网络，商务客喜欢"},
-	"wood": {"name": "日式原木", "tier": 3, "unit": 2400, "business": 0.06, "family": 0.20, "note": "安静温暖，家庭客喜欢"},
-	"luxe": {"name": "轻奢", "tier": 4, "unit": 5200, "business": 0.24, "family": 0.06, "note": "石材和金属，商务客喜欢"},
-	"designer": {"name": "设计师", "tier": 4, "unit": 5500, "business": 0.14, "family": 0.18, "note": "独一无二的造型，年轻客人爱来拍照"},
-	"chinese": {"name": "新中式", "tier": 4, "unit": 5800, "business": 0.08, "family": 0.24, "note": "木格栅和水墨，游客和家庭客喜欢"},
-	"grand": {"name": "现代顶奢", "tier": 5, "unit": 13800, "business": 0.24, "family": 0.06, "note": "大幅石材和艺术品，高端商务客喜欢"},
-	"heritage": {"name": "东方典藏", "tier": 5, "unit": 14600, "business": 0.10, "family": 0.22, "note": "名贵木料和古董，游客喜欢"},
-	"lakeside": {"name": "临水度假", "tier": 6, "unit": 14000, "business": 0.04, "family": 0.24, "note": "大露台和水景，家庭客喜欢"},
-	"garden": {"name": "江南园林", "tier": 6, "unit": 14400, "business": 0.10, "family": 0.20, "note": "亭台、水池和小院，谁都想住一次"},
+	"hostel": {"name": "招待所", "tier": 1, "note": "白墙、木板床、热水瓶。床单等客人走了才换"},
+	"clean": {"name": "清新简约", "tier": 2, "note": "白墙，浅色家具，干净清爽"},
+	"loft": {"name": "工业风", "tier": 2, "note": "水泥墙、红砖和黑铁管"},
+	"nordic": {"name": "北欧简约", "tier": 3, "note": "浅色木头、灰布沙发，明亮舒服"},
+	"business": {"name": "现代商务", "tier": 3, "note": "深色木饰面、灰色石材，利落稳重"},
+	"wood": {"name": "日式原木", "tier": 3, "note": "原木格栅、纸灯，安静温暖"},
+	"luxe": {"name": "轻奢", "tier": 4, "note": "大理石、黄铜边和丝绒"},
+	"designer": {"name": "设计师", "tier": 4, "note": "弧形白墙配一面红墙，独一无二的造型"},
+	"chinese": {"name": "新中式", "tier": 4, "note": "深色木格栅和水墨山水"},
+	"grand": {"name": "现代顶奢", "tier": 5, "note": "大幅石材和艺术品"},
+	"heritage": {"name": "东方典藏", "tier": 5, "note": "名贵木料、丝绸墙面和古董"},
+	"lakeside": {"name": "临水度假", "tier": 6, "note": "大露台和水景"},
+	"garden": {"name": "江南园林", "tier": 6, "note": "亭台、水池和小院"},
 }
 const FEE_ROOM := 8600  # 转让费：每间房，简装、房间状态 75 时。依据见 DATA.md
 const FREE_DAYS := 120  # 空楼的装修免租期
@@ -1129,10 +1133,27 @@ static func monthly_payment(amount: float, year_rate: float, months: int) -> flo
 	return amount * m / (1.0 - pow(1.0 + m, -months))
 
 
+## 银行考核用的每月还款。一年期的本金到期才还，考核时摊到 12 个月里，免得平时太松、到期那个月突然不合格
 func debt_service() -> float:
 	var t := 0.0
 	for x in s.co.loans:
-		t += monthly_payment(x.left, x.rate, x.months)
+		t += monthly_payment(x.left, x.rate, TERMS[0] if x.fixed else x.months)
+	return t
+
+
+## 一笔贷款下次真正要付的钱。passed 是已经又过了几个月
+static func loan_due(x: Dictionary, passed := 0) -> float:
+	if not x.fixed:
+		return monthly_payment(x.left, x.rate, x.months) if int(x.months) > passed else 0.0
+	var interest: float = float(x.left) * float(x.rate) / 12.0
+	return interest + float(x.left) if int(x.months) == passed + 1 else (interest if int(x.months) > passed else 0.0)
+
+
+## 所有贷款下次一共要付的钱
+func loans_due(passed := 0) -> float:
+	var t := 0.0
+	for x in s.co.loans:
+		t += loan_due(x, passed)
 	return t
 
 
@@ -1146,7 +1167,7 @@ func operating_week() -> float:
 
 
 ## 还能借多少经营贷款：看经营利润、信用，以及自有楼的抵押空间
-func credit_line() -> int:
+func credit_line(months := TERM_MONTHS) -> int:
 	if s.history.size() < 13:
 		return 0
 	var by_profit := maxf(0.0, operating_week() * 52.0) * (0.7 + float(s.credit) / 100.0)
@@ -1158,21 +1179,22 @@ func credit_line() -> int:
 	# 银行也会算还款能力，不会借到一借就违约
 	var op_month := maxf(0.0, operating_week() * 30.0 / 7.0)
 	var spare := op_month / 1.35 - debt_service()
-	var by_dscr := spare / monthly_payment(1.0, loan_rate(true), TERM_MONTHS)
+	var by_dscr := spare / monthly_payment(1.0, loan_rate(months), months)
 	return maxi(0, int(minf(room, by_dscr) / 10000.0) * 10000)
 
 
-func borrow(amount: int, fixed: bool) -> bool:
-	if amount <= 0 or amount > credit_line():
+func borrow(amount: int, months := TERM_MONTHS) -> bool:
+	if amount <= 0 or months not in TERMS or amount > credit_line(months):
 		return false
-	_add_loan("经营贷款", amount, fixed, TERM_MONTHS)
+	_add_loan("经营贷款", amount, months)
 	s.co.cash = int(s.co.cash) + amount
-	_note("借了 ¥%s，%s利率 %.1f%%" % [money(amount), "固定" if fixed else "浮动", s.co.loans[-1].rate * 100.0])
+	_note("借了 ¥%s，%d 年期，%s利率 %.1f%%" % [money(amount), months / 12, "固定" if s.co.loans[-1].fixed else "浮动", s.co.loans[-1].rate * 100.0])
 	return true
 
 
-func _add_loan(title: String, amount: float, fixed: bool, months: int, of_hotel := -1) -> void:
-	s.co.loans.append({"name": title, "left": float(amount), "rate": loan_rate(fixed), "fixed": fixed, "months": months, "since": int(s.day), "hotel": of_hotel})
+## 一年期的 fixed 是 true：利率固定，本金到期一次还
+func _add_loan(title: String, amount: float, months: int, of_hotel := -1) -> void:
+	s.co.loans.append({"name": title, "left": float(amount), "rate": loan_rate(months, of_hotel >= 0), "fixed": months <= TERMS[0], "term": months, "months": months, "since": int(s.day), "hotel": of_hotel})
 
 
 ## 提前还清一笔贷款
@@ -1200,17 +1222,17 @@ func cash_to_buy(h: Dictionary) -> int:
 
 
 ## 买下后预计的偿债能力。低于 1.2 银行不批。
-func dscr_after_buying(h: Dictionary) -> float:
+func dscr_after_buying(h: Dictionary, months := MORTGAGE_MONTHS) -> float:
 	var op := (operating_week() + rent_week(h) - base_price(h) * OWNER_TAX_YEAR / 52.0) * 30.0 / 7.0
-	return op / (debt_service() + monthly_payment(building_value(h) * MORTGAGE_LTV, loan_rate(true), MORTGAGE_MONTHS))
+	return op / (debt_service() + monthly_payment(building_value(h) * MORTGAGE_LTV, loan_rate(months, true), months))
 
 
-func can_buy(h := player(), part := 1.0) -> bool:
-	return buy_blocker(h, part) == ""
+func can_buy(h := player(), part := 1.0, months := MORTGAGE_MONTHS) -> bool:
+	return buy_blocker(h, part, months) == ""
 
 
 ## 为什么现在不能买；空字符串表示可以。part 是按市价的几成成交
-func buy_blocker(h := player(), part := 1.0) -> String:
+func buy_blocker(h := player(), part := 1.0, months := MORTGAGE_MONTHS) -> String:
 	if h.managed:
 		return "这是业主的楼"
 	if h.owned:
@@ -1220,17 +1242,17 @@ func buy_blocker(h := player(), part := 1.0) -> String:
 	var short := int(down_payment(h) * part) - held(h) - int(s.co.cash)
 	if short > 0:
 		return "首付还差 ¥%s。" % money(short)
-	if dscr_after_buying(h) < 1.35:
-		return "买楼后的偿债能力只有 %.2f，银行要求 1.35。" % dscr_after_buying(h)
+	if dscr_after_buying(h, months) < 1.35:
+		return "贷 %d 年，买楼后的偿债能力只有 %.2f，银行要求 1.35。" % [months / 12, dscr_after_buying(h, months)]
 	return ""
 
 
-func buy_building(fixed: bool, h := player(), part := 1.0) -> bool:
-	if not can_buy(h, part):
+func buy_building(months := MORTGAGE_MONTHS, h := player(), part := 1.0) -> bool:
+	if months not in BUY_TERMS or not can_buy(h, part, months):
 		return false
 	var price := building_value(h) * part
 	s.co.cash = int(s.co.cash) + held(h) - int(price * (1.0 - MORTGAGE_LTV))
-	_add_loan("买楼贷款", price * MORTGAGE_LTV, fixed, MORTGAGE_MONTHS, int(h.id))
+	_add_loan("买楼贷款", price * MORTGAGE_LTV, months, int(h.id))
 	h.owned = true
 	h.leave = -1
 	_note(_tag(h) + "买下整栋楼，楼价 ¥%s，首付 ¥%s" % [money(price), money(price * (1.0 - MORTGAGE_LTV))])
@@ -1373,13 +1395,15 @@ func _bank_month() -> void:
 	var service := debt_service()
 	var keep: Array = []
 	for x in s.co.loans:
-		var pay := monthly_payment(x.left, x.rate, x.months)
+		var pay := loan_due(x)
 		var interest: float = x.left * x.rate / 12.0
 		_co_flow(10.5, -pay, "还%s" % x.name)
 		x.left = float(x.left) - (pay - interest)
 		x.months = int(x.months) - 1
-		if not x.fixed:
-			x.rate = loan_rate(false)
+		if not x.fixed and int(x.months) % 12 == 0:  # 期限都是整年，剩下的月数是 12 的倍数，就是又满了一年
+			x.rate = loan_rate(int(x.term), int(x.hotel) >= 0)
+		if x.fixed and int(x.months) in [1, 2]:
+			s.news.append("一年期贷款还有 %d 个月到期，到时要一次还本金 ¥%s。" % [x.months, money(x.left)])
 		if int(x.months) > 0 and float(x.left) > 1.0:
 			keep.append(x)
 	s.co.loans = keep
@@ -1472,12 +1496,12 @@ func econ(day: int) -> float:
 
 
 func base_rate(day: int) -> float:
-	return 0.075 + 0.025 * econ(day - 56)
+	return 0.030 + 0.005 * econ(day - 56)  # 平时等于真实的 1 年期 LPR
 
 
-func loan_rate(fixed: bool) -> float:
-	var credit_bonus := (float(s.credit) - 50.0) / 50.0 * 0.01
-	return base_rate(int(s.day)) + (FIXED_SPREAD if fixed else FLOAT_SPREAD) - credit_bonus
+func loan_rate(months: int, building := false) -> float:
+	var credit_bonus := (float(s.credit) - 50.0) / 50.0 * 0.005
+	return base_rate(int(s.day)) + (LONG_BASE if months >= 60 else 0.0) + (BUY_SPREAD if building else SPREAD) - credit_bonus
 
 
 ## 公开的经济信号，带噪音。企业差旅预算会提前约 8 周反映变化，利率则会晚约 8 周。
@@ -1626,8 +1650,7 @@ func _utility(h: Dictionary, seg: String, price: float, hot: bool) -> float:
 	u += OTA_PULL[h.policy.ota] + MEMBER_PULL[h.policy.member] * float(h.direct) / maxf(0.01, MEMBER_SHARE[h.policy.member])
 	u += gear_sum(h, seg) + fac_sum(h, seg) + fac_sum(h, "price") * 255.0 / float(PRICE_SCALE[seg])
 	u += float(TIERS[h.grade].pull)
-	if h.style != "":
-		u += float(STYLES[h.style][seg])
+	u += float(TIERS[h.grade][seg])
 	u += float(STARS.get(int(h.star), {}).get("pull", 0.0))
 	u += (log(1.0 + lure(h)) if below_simple(h) else FAME_PULL * float(h.fame) / 100.0) + (VIRAL_PULL if h.viral else 0.0)
 	# 房间多的酒店更容易被看到，但增长比房间数慢
@@ -1704,10 +1727,17 @@ func hiring(role: String, h := player()) -> int:
 	return n
 
 
-## 招一个人，几天后到岗。who 是挑好的人，不写就随便招一个
+## 开过业没有。到岗日是开业那天：第一次开业以前招的人都等到那天才来，工资也从那天开始算
+static func began(h: Dictionary) -> bool:
+	return h.open or int(h.bond_day) >= 0
+
+
+## 招一个人，几天后到岗；还没开过业的店，开业当天到岗。who 是挑好的人，不写就随便招一个
 func hire(role: String, h := player(), who := {}) -> void:
 	_pay(h, HIRE_COST)
 	_job(h, "hire", "招%s" % ROLE_NAME[role], HIRE_DAYS, role)
+	if not began(h):
+		h.jobs[-1].end = INF
 	if not who.is_empty():
 		h.jobs[-1].who = who
 
@@ -2301,6 +2331,8 @@ func hire_manager(who: Dictionary, h := player()) -> bool:
 	_pay(h, HIRE_COST)
 	_job(h, "mgr", "请%s" % who.name, HIRE_DAYS)
 	h.jobs[-1].who = who.duplicate()
+	if not began(h):
+		h.jobs[-1].end = INF
 	return true
 
 
@@ -2356,11 +2388,11 @@ func cap_of(h: Dictionary) -> float:
 
 # ---------- 推广和网红店 ----------
 
-## 这家店做推广的效果。风格越好拍照越高，房间旧了减半
+## 这家店做推广的效果。档次越高越好拍照，房间旧了减半
 static func photo_power(h: Dictionary) -> float:
 	if below_simple(h):
 		return LURE_PHOTO
-	return float(PHOTO[h.style]) * (0.5 if float(h.cond) < 70.0 else 1.0)
+	return float(TIERS[h.grade].photo) * (0.5 if float(h.cond) < 70.0 else 1.0)
 
 
 ## 破旧和廉价的店
@@ -2556,7 +2588,7 @@ func _reno_day(h: Dictionary) -> void:
 func progress_list(h := player()) -> Array:
 	var c := float(s.clock)
 	var out: Array = []
-	for j in h.jobs + s.co.jobs:
+	for j in (h.jobs + s.co.jobs).filter(func(j): return j.end < INF):  # 等开业才到岗的人不算进行中
 		out.append({"name": j.name, "left": float(j.end) - now(), "span": j.span})
 	if int(h.reno) > 0:
 		out.append(_site("翻修" if h.reno_kind == "" else "%s装修" % STYLES[h.reno_kind].name, "完工才能开业" if h.bare else "一半房间停售", h.reno - c, reno_days(h.reno_kind)))
@@ -2576,17 +2608,28 @@ func _site(title: String, effect: String, left: float, days: int) -> Dictionary:
 	return {"name": "%s，%s" % [title, "明早开工" if left > days else effect], "left": minf(left, days), "span": float(days)}
 
 
-## 为什么现在不能开业；空字符串表示可以
-func open_blocker(h := player()) -> String:
+## 开业的每条要求，现在做到没有。装修没完也把要招的人列出来，不用等完工才发现人不够
+func open_checks(h := player()) -> Array:
+	var out: Array = []
 	if str(h.get("sign", "")).strip_edges() == "":
-		return "先给酒店起个名字"
+		out.append({"text": "给酒店起个名字", "now": "还没起", "ok": false})
 	if h.bare:
-		return "正在装修，完工才能开业" if int(h.reno) > 0 else "空楼要先装修才能开业"
-	if not has_min_staff(h):
-		return "开业至少要前台 %d 人%s、客房 %d 人" % [min_desk(h), "" if h.kiosk else "（装自助入住机可以少雇）", min_cleaners(h)]
+		out.append({"text": "装修完工", "now": "还剩 %d 天" % mini(int(h.reno), reno_days(h.reno_kind)) if int(h.reno) > 0 else "还没装修", "ok": false})
+	for role in ["desk", "cleaners"]:
+		var least := min_desk(h) if role == "desk" else min_cleaners(h)
+		var coming := hiring(role, h)
+		if began(h):
+			out.append({"text": "%s至少 %d 人" % [ROLE_NAME[role], least], "now": "现在 %d 人" % staff(role, h) + ("，%d 人快到岗" % coming if coming > 0 else ""), "ok": staff(role, h) >= least})
+		else:  # 招好的人开业当天就来，算数
+			out.append({"text": "%s至少 %d 人" % [ROLE_NAME[role], least], "now": "已招 %d 人" % (staff(role, h) + coming), "ok": staff(role, h) + coming >= least})
 	if int(h.shut) > int(s.day):
-		return "停业整顿，还剩 %d 天" % (int(h.shut) - int(s.day))
-	return ""
+		out.append({"text": "停业整顿结束", "now": "还剩 %d 天" % (int(h.shut) - int(s.day)), "ok": false})
+	return out
+
+
+## 为什么现在不能开业，没做到的要求都写上；空字符串表示可以
+func open_blocker(h := player()) -> String:
+	return "；".join(open_checks(h).filter(func(c): return not c.ok).map(func(c): return "%s，%s" % [c.text, c.now]))
 
 
 ## 每周的系统、保险等固定开销
@@ -2608,6 +2651,12 @@ static func needs_manager(h: Dictionary) -> bool:
 func open_hotel(h := player()) -> bool:
 	if h.open or open_blocker(h) != "":
 		return h.open
+	for j in h.jobs.filter(func(j): return j.end == INF):  # 开业前招的人今天到岗
+		if j.kind == "mgr":
+			h.mgr = j.who
+		else:
+			_add_staff(h, j.role, 1, j.get("who", {}))
+	h.jobs = h.jobs.filter(func(j): return j.end < INF)
 	h.open = true
 	_note(_tag(h) + "酒店开业，明天起接待客人")
 	return true
@@ -2634,7 +2683,7 @@ func renovation_cost(h: Dictionary, style := "") -> int:
 
 
 static func rooms_cost(h: Dictionary, style: String) -> int:
-	return int(STYLES[style].unit) * int(TIERS[STYLES[style].tier].area) * int(h.rooms)
+	return int(TIERS[STYLES[style].tier].unit) * int(TIERS[STYLES[style].tier].area) * int(h.rooms)
 
 
 ## 大堂和公共区域的面积（平方米）
@@ -2643,7 +2692,7 @@ static func lobby_area(h: Dictionary, style: String) -> float:
 
 
 static func lobby_cost(h: Dictionary, style: String) -> int:
-	return int(snappedf(lobby_area(h, style) * int(STYLES[style].unit), 100.0))
+	return int(snappedf(lobby_area(h, style) * int(TIERS[STYLES[style].tier].unit), 100.0))
 
 
 ## 为什么这栋楼不能装成这种风格；空字符串表示可以
@@ -3140,7 +3189,7 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	w.family += stay.family
 
 	# 固定成本：每天计提，按各自的日子付现金
-	var wages := wages_week(h) / 7.0
+	var wages := wages_week(h) / 7.0 if began(h) else 0.0  # 开业那天才开始算工资，以后停业也照付
 	var util := (UTIL_ROOM_WEEK + gear_sum(h, "week")) * rooms / 7.0 * waste
 	var promo: float = MEMBER_WEEK[h.policy.member] * rooms / 7.0 if h.open else 0.0
 	var maint: float = MAINT_COST[upkeep(h)] * rooms / 7.0
@@ -3916,7 +3965,7 @@ func _answer_landlord(h: Dictionary, e: Dictionary, choice: int) -> void:
 				h.leave = int(e.day) + LEAVE_DAYS
 				_note(_tag(h) + "没有续租，%d 天后搬走" % LEAVE_DAYS)
 		"sale":
-			if choice == 0 and buy_building(true, h, 0.95):
+			if choice == 0 and buy_building(MORTGAGE_MONTHS, h, 0.95):
 				s.news.append(_tag(h) + "楼买下来了，以后不用交房租。")
 			else:
 				h.tough = true
@@ -4623,10 +4672,10 @@ func warnings() -> Array:
 	list.sort_custom(func(a, b): return int(a.id) == int(s.sel) and int(b.id) != int(s.sel))
 	for h in list:
 		if not h.open and open_blocker(h) == "":
-			out.append(_tag(h) + "人手齐了，点右下角“开业”开始接待客人。没开业也要付租金和工资")
+			out.append(_tag(h) + "人手齐了，点右下角“开业”开始接待客人。没营业也要付租金" + ("和工资" if began(h) else ""))
 		elif not h.open:
 			var free := int(h.free_days) - int(s.day) + int(h.opened)
-			out.append(_tag(h) + ("还没开业，免租期还剩 %d 天。" % free if free > 0 else "酒店没有营业，租金照付。") + open_blocker(h))
+			out.append(_tag(h) + ("还没开业，免租期还剩 %d 天。" % free if free > 0 else "酒店没有营业，租金照付。") + ("" if int(h.id) == int(s.sel) else "还差：" + open_blocker(h)))  # 正在看的店，界面上有完整的开业要求
 		if int(h.leave) >= 0:
 			out.append(_tag(h) + "还有 %d 天要交楼" % (int(h.leave) - int(s.day) + 1) + ("，快去“公司”里再租一家" if mine().size() == 1 else ""))
 		if h.managed and int(h.cash) < 20000:
@@ -4686,6 +4735,7 @@ func cash_low_point() -> Dictionary:
 			var rec: Dictionary = h.hist[-1]
 			inflow = (float(rec.revenue) * (1.0 - OTA_FEE[h.policy.ota] - CREDIT_SHARE * 0.45) - float(rec.occ) * int(h.rooms) * 7 * SUPPLY_NIGHT) / 7.0
 		books.append({"h": h, "in": inflow, "wages": float(h.wages_due), "util": float(h.util_due)})
+	var paid := 0
 	for i in 35:
 		var day := int(s.day) + i
 		for b in books:
@@ -4708,7 +4758,8 @@ func cash_low_point() -> Dictionary:
 				if b.prepaid < 0:
 					cash -= float(h.rent)
 		if (day - int(s.co.founded) + 1) % 30 == 0:
-			cash -= debt_service()
+			cash -= loans_due(paid)
+			paid += 1
 		for x in s.co.receivables:
 			if int(x[0]) == day:
 				cash += float(x[1])

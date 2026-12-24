@@ -132,7 +132,7 @@ static func _expand(sim, st: Dictionary) -> void:
 	c.merge({"cleaners": c.cleaners + 1, "mgr": who[0]}, true)
 	var gap: int = 60000 - sim.cash_after_signing(Sim.LOTS[best], c, _build(best, st))
 	if gap > 0 and st.get("borrow", false) and sim.credit_line() >= gap:
-		sim.borrow(gap, true)
+		sim.borrow(gap)
 		gap = 0
 	if gap <= 0:
 		sim.expand(best, c, _build(best, st))

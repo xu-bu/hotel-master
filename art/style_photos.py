@@ -6,10 +6,12 @@
 生成设施的图：python3 art/style_photos.py fac 风格 [种子]    五种设施，简装和奢华各一张；顶奢和度假村只有奢华的，招待所不出图
 看大堂的提示词：python3 art/style_photos.py showlobby [风格]
 生成大堂的图：python3 art/style_photos.py lobby 风格 [种子]    破旧店的前台，风格写 wutongli7
+看、生成老化的大堂：python3 art/style_photos.py showoldlobby / oldlobby 风格 [种子]    前台不做老化图
 设施和大堂都拿这种风格的房间或外观照片当参考图，要先有那两张
 已有的图会跳过。旧房间先存成 room_old_raw.png，再用 art/fade.py 和新图叠成 room_old.png。
 """
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -81,7 +83,8 @@ def plain(text):
     return text
 
 
-AGE_STRENGTH = {"exterior_old": "0.4", "room_old": "0.5"}  # 越大越像新图；房间 0.4 会换掉挂画和灯
+OLD_LOBBY_CLOSER = ["grand", "lakeside", "nordic", "designer"]  # 0.3 会换掉顶奢的背景墙和度假村的石头前台，北欧和设计师会墙皮脱落；这几种用 0.4，旧的程度靠 fade.py 补
+AGE_STRENGTH = {"exterior_old": "0.4", "room_old": "0.5", "lobby_old": "0.3"}  # 越大越像新图；房间 0.4 会换掉挂画和灯
 
 
 def prompts(key):
@@ -148,6 +151,22 @@ LOBBY = {
     "garden": "The wide lobby of a resort in a classical Jiangnan garden: white walls and dark timber, a dark wood reception desk, armchairs around a tea table, a round moon gate opening to a courtyard with bamboo, scholar rocks and a pond.",
 }
 LOBBY_ROOM = "{what} In a Chinese building. No signs, no writing, nobody there. Interior and real estate photography, " + END
+# 大堂用旧以后，每种风格里旧得最明显的东西。前台（破旧和廉价的店）不做老化图，用户定的
+LOBBY_WORN = {
+    "clean": "the painted white walls have turned evenly dingy cream, smooth and whole, with a few grey hand marks, the white counter has yellowed, with grey scuff marks along its base, the wooden armchairs and table have worn varnish, pale scratches and water rings, the curtain is faded and limp, the pale floor is dull and scuffed along the walking path",
+    "loft": "the raw concrete is dusty with faint, pale water marks, the bricks are powdery and faded, the hanging bulbs are dusty with rusty sockets, the brown leather sofa is faded and rubbed pale on the seat with a sagging cushion, the wooden shelves and table are scratched with water rings, the black paint on the pipes is rubbed off to bare metal in places, the floor is scuffed and dull",
+    "nordic": "the painted white walls and ceiling have turned evenly dingy cream, smooth and whole, the same plain cone-shaped fabric hanging lamps are dusty and yellowed, the grey sofa is pilled and faded with flattened sagging cushions, the white chair seats are yellowed and stained, the wooden counter edge is rubbed dark with pale scratches, the lampshades are yellowed, the rug is flattened and faded along the walking path",
+    "business": "the painted ceiling has turned evenly dingy cream, smooth and whole, the light cove is dusty and yellowed, the grey stone has turned dull with greyish seams, the grey armchairs are pilled and flattened with sagging seats, the dark wood of the counter is dull with pale scratches along the bottom, the stone counter top is dull with water rings, the floor is worn dull along the walking path, the ceiling light has turned yellowish",
+    "wood": "the plaster walls have turned dingy with one or two small, very faint, pale water marks, the oak wall slats have darkened unevenly, the paper of the window screens is yellowed, the oak of the counter has darkened unevenly with grey hand marks along the edge, the small table has water rings and pale scratches, the paper lampshades are yellowed, the linen cushions are flattened, faded and stained",
+    "luxe": "the painted ceiling is no longer white but dingy cream, with two small, very faint, pale water marks near the light cove, the light cove is dusty and yellowed, the chandelier has dark tarnished brass and dusty yellowed glass, the marble walls and the marble reception desk have turned dull and yellowish with greyish seams, the velvet sofas and armchairs are faded to a patchy pale grey-beige, threadbare and crushed flat on the seats and armrests, with sagging seat cushions, the marble floor is matte, grey and covered in fine scratches and scuff marks, without any shine or reflections, the rug is worn thin and faded, the brass trim has turned dark brown, the lampshades are yellowed and slightly crooked, the glass of the coffee table is scratched",
+    "chinese": "the painted ceiling is no longer white but dingy cream, with two small, very faint, pale water marks near the light cove, the light cove is dusty and yellowed, the landscape painting is yellowed, the dark lacquer is rubbed pale on the chair arms, table edges and the bottom of the desk, the tea table has water rings and scratches, the brass details are tarnished, the seat cushions are flattened and faded, the rug is worn thin, the stone floor is dull along the walking path",
+    "designer": "the white plaster walls and ceiling have turned evenly dingy cream, smooth and whole, the white plaster desk is greyish with scuff marks along its base, the white armchairs are pilled, matted and grey-brown on the seats, the terracotta wall is evenly faded and dusty, the lampshades are yellowed and slightly crooked, the terrazzo floor is dull along the walking path",
+    "grand": "the painted ceiling has turned evenly dingy cream, smooth and whole, the light cove is dusty and yellowed, the chandelier has dark tarnished metal and dusty yellowed glass, the sofas are pilled and sagging with greyish seats, the dark marble has lost its shine and looks dull, the metal trim is tarnished, the big rug is flattened and faded along the walking path, the table edges are chipped, the lampshades are yellowed",
+    "heritage": "the carved ceiling and columns are dusty with dry, dull lacquer, the grey brick and stone have pale salt marks, the blue-and-white vases are dusty, the dark lacquer is rubbed pale on the chair arms and the edges of the desk, the silk wall panels are faded and yellowed, the lantern silk is yellowed and the tassels are faded, the seat cushions are flattened, the stone floor is worn dull along the walking path",
+    "lakeside": "the timber roof has faint grey water marks along the beams, the glass is a little cloudy, the stone desk is dull with darker stains at the base, the timber posts have turned grey and blotchy near the open side, the linen sofas are flattened, faded and stained with sagging seats, the low table has water rings, the rug is faded, the floor is scratched and dull along the walking path",
+    "garden": "the painted white walls have turned dingy with faint grey damp marks near the ceiling and floor, the dark ceiling timber is dusty and dull, the dark wood of the doors and the desk is sun-bleached with rubbed pale edges, the seat cushions are flattened and faded, the tea table has water rings and scratches, the white walls are a little grey along the bottom, the stone floor is worn dull along the walking path",
+}
+OLD_LOBBY = "Documentary photo of the tired, heavily used old lobby of a hotel in a Chinese building, ten years without refurbishment, still open, clean and tidy but visibly worn: {worn}. Walls a little yellowed. {what} No signs, no writing, nobody there. Documentary photography, " + END
 POOL_OUT = "Eye-level photo, standing on the paved deck. The whole pool is in view, a single rectangle of clear blue water with dry paving on all four sides, and no other water anywhere. {what} The back wall of the hotel beside the pool: {front} In a Chinese city. No signs, no writing, nobody there. Real estate photography, " + END
 FAC_ROOM = "{what} In a Chinese building, decorated in the style of the hotel: {look}. Clean, freshly finished, nobody there. Interior and real estate photography, " + END
 
@@ -201,6 +220,22 @@ def like(key, name):
     return home / "room.png", "0.25" if name.endswith("_basic") or key in ["wutongli7", "hostel", "clean", "loft", "nordic"] and name == "lobby" else "0.15"
 
 
+def old_lobby(key):
+    what = LOBBY[key]
+    for w in ["newly renovated ", ", freshly painted and spotless", "smooth ", "clean ", "new ", "upscale "]:
+        what = what.replace(w, "")
+    return OLD_LOBBY.format(worn=LOBBY_WORN[key], what=re.sub(r"\ban (?![aeiou])", "a ", plain(what)))
+
+
+def make_old_lobby(key, seed="1"):
+    """从新大堂改出来；0.5 和 0.4 几乎看不出旧，0.25 会换掉沙发，用 0.3。先存成 lobby_old_raw.png，再用 art/fade.py 和新图叠成 lobby_old.png"""
+    out = HERE / "styles" / key
+    to = out / "lobby_old_raw.png"
+    if not to.exists():
+        subprocess.run(["mflux-generate-krea2", "-m", "krea-2", "-q", "8", "--seed", seed, "--width", "1024", "--height", "768", "--image-path", str(out / "lobby.png"), "--image-strength", "0.4" if key in OLD_LOBBY_CLOSER else AGE_STRENGTH["lobby_old"], "--output", str(to), "--prompt", old_lobby(key)], check=True)
+        strip(to)
+
+
 def make_like(key, texts, seed="1", *only):
     out = HERE / "styles" / key
     out.mkdir(parents=True, exist_ok=True)
@@ -218,6 +253,11 @@ if __name__ == "__main__":
         make_like(sys.argv[2], fac_prompts(sys.argv[2]), *sys.argv[3:])
     elif sys.argv[1] == "lobby":
         make_like(sys.argv[2], {"lobby": LOBBY_ROOM.format(what=LOBBY[sys.argv[2]])}, *sys.argv[3:])
+    elif sys.argv[1] == "oldlobby":
+        make_old_lobby(*sys.argv[2:])
+    elif sys.argv[1] == "showoldlobby":
+        for k in sys.argv[2:] or LOBBY_WORN:
+            print(f"[{k} / lobby_old]\n{old_lobby(k)}\n")
     elif sys.argv[1] == "showlobby":
         for k in sys.argv[2:] or LOBBY:
             print(f"[{k} / lobby]\n{LOBBY_ROOM.format(what=LOBBY[k])}\n")

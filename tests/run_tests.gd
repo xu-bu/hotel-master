@@ -81,13 +81,16 @@ func _init() -> void:
 	var closed = start(3, 4, 1, 1)
 	check(not closed.open_hotel() and not closed.player().open, "人手不够时开业按钮无效")
 	closed.hire("cleaners")
-	closed.begin_day()
-	check(closed.hiring("cleaners") == 1 and closed.staff("cleaners") == 1, "招人第一天还没到岗")
-	closed.end_day()
-	for i in 2:
+	for i in 3:
 		closed.begin_day()
 		closed.end_day()
-	check(closed.staff("cleaners") == 2 and closed.open_hotel(), "两天后到岗，可以开业")
+	check(closed.hiring("cleaners") == 2 and closed.staff("cleaners") == 0 and float(closed.player().wages_due) == 0.0, "开业前招的人等到开业才到岗，不算工资")
+	check(closed.open_hotel() and closed.staff("cleaners") == 2 and closed.staff("desk") == 1 and closed.hiring("cleaners") == 0, "招够了就能开业，当天全部到岗")
+	closed.begin_day()
+	closed.end_day()
+	check(absf(float(closed.player().wages_due) - Sim.wages_week(closed.player()) / 7.0) < 0.01, "从开业那天开始算工资")
+	closed.hire("desk")
+	check(closed.hiring("desk") == 1 and closed.progress_list().size() == 1, "开过业以后再招人，还是要等 2 天")
 
 	# 白天下单，正好两天后的同一时刻到岗，不用等到第二天早上
 	var mid = start(3, 0, 1, 1)
@@ -210,9 +213,54 @@ func _init() -> void:
 		var years: float = g.base_price({"lot": lot.id, "price_months": Sim.PRICE_MONTHS}) / (lot.rent * 12.0)
 		check(years >= 20.0 and years <= 30.0, "%s：楼价等于 %.0f 年租金" % [lot.area, years])
 	var worth: float = g.net_worth()
-	check(g.buy_building(true) and g.player().owned, "有钱有利润，可以买楼")
+	for i in 13:
+		g.s.history[-1 - i].op = 5000.0
+	var lines: Array = Sim.TERMS.map(func(m): return g.credit_line(m))
+	check(0 < lines[0] and lines[0] < lines[1] and lines[1] <= lines[2], "期限越长，每月还得越少，能借得越多：1、3、5 年分别是 ¥%d、¥%d、¥%d" % lines)
+	for i in 13:
+		g.s.history[-1 - i].op = 30000.0
+	check(g.buy_building() and g.player().owned, "有钱有利润，可以买楼")
 	check(absf(g.net_worth() - worth) < 10.0, "买楼那一刻净资产不变")
 	check(g.debt_service() > g.player().rent, "贷款买楼后，每月还款 ¥%d，比原来的月租 ¥%d 高" % [g.debt_service(), g.player().rent])
+	# 贷款：期限决定利率和还法，数字按真实水平
+	var bank = start(22, 4, 2, 1)
+	var rates: Array = [bank.loan_rate(12), bank.loan_rate(36), bank.loan_rate(60), bank.loan_rate(120, true), bank.loan_rate(180, true)]
+	for i in 5:
+		check(is_equal_approx(rates[i], [0.04, 0.04, 0.045, 0.04, 0.04][i]), "开局利率，%s：%.1f%%" % [["借 1 年", "借 3 年", "借 5 年", "买楼 10 年", "买楼 15 年"][i], rates[i] * 100.0])
+	var low := 1.0
+	var high := 0.0
+	for day in range(0, 380, 5):
+		for credit in [0.0, 100.0]:
+			bank.s.day = day
+			bank.s.credit = credit
+			low = minf(low, bank.loan_rate(12))
+			high = maxf(high, bank.loan_rate(60))
+	check(low >= 0.0299 and high <= 0.0551, "利率在 3.0%% 到 5.5%% 之间：实际 %.1f%% 到 %.1f%%" % [low * 100.0, high * 100.0])
+	bank.s.day = 0
+	bank.s.credit = 50.0
+	bank.s.co.cash = 9000000
+	bank._add_loan("短", 120000.0, 12)
+	bank._add_loan("长", 120000.0, 36)
+	check(is_equal_approx(Sim.loan_due(bank.s.co.loans[0]), 400.0), "借 1 年，每月只付利息")
+	check(bank.debt_service() > 2.0 * 3500.0, "银行考核时，1 年期的本金摊到每个月")
+	bank.s.credit = 90.0
+	bank.s.news = []
+	for i in 11:
+		var due: float = bank.loans_due()
+		var purse: float = bank.s.co.cash
+		bank._bank_month()
+		check(absf(purse - float(bank.s.co.cash) - due) < 3.0, "第 %d 个月，实际扣的钱等于预告的 ¥%d" % [i + 1, due])
+	check(is_equal_approx(bank.s.co.loans[0].left, 120000.0) and is_equal_approx(bank.s.co.loans[0].rate, 0.04), "满一年前，1 年期的本金没还，利率没变")
+	check(is_equal_approx(bank.s.co.loans[1].rate, 0.04), "浮动利率不满一年不变")
+	check(bank.s.news.filter(func(x): return "一次还本金 ¥120,000" in x).size() == 2, "到期前两个月和前一个月各提醒一次")
+	check(is_equal_approx(bank.loans_due(), 120400.0 + Sim.loan_due(bank.s.co.loans[1])), "最后一个月要付本金和利息")
+	bank._bank_month()
+	check(bank.s.co.loans.size() == 1 and bank.s.co.loans[0].name == "长", "满一年，1 年期贷款还清")
+	check(bank.s.co.loans[0].rate < 0.0399, "满一年，浮动利率按当时的基准和信用调整：%.2f%%" % (bank.s.co.loans[0].rate * 100.0))
+	for i in 24:
+		bank._bank_month()
+	check(bank.s.co.loans.is_empty(), "借 3 年，36 个月正好还清")
+	check(not bank.borrow(10000, 24) and not g.buy_building(36), "没有的期限借不了")
 	# 老存档里已经买下的楼，市价仍按当年的算法
 	var bought = Sim.new()
 	bought.s = bytes_to_var(var_to_bytes(g.s))

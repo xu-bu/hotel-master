@@ -183,7 +183,13 @@ func _run() -> void:
 	for i in 13:
 		ui.sim.s.history[-1 - i].op = 30000.0
 	ui.show_manage(ui.TABS.find("银行"))
-	await press("买，固定")
+	ui.sim._add_loan("经营贷款", 60000.0, 12)
+	await press("5 年")
+	await shot("23b_bank")
+	await press("1 年")
+	await shot("23c_bank_short")
+	ui.sim.s.co.loans = []
+	await press("买，贷 15 年")
 	await press("买下")
 	expect(ui.sim.player().owned, "应该买下了楼")
 	await press("设施")
@@ -250,7 +256,7 @@ func _run() -> void:
 	await press("选档次和风格")
 	await press("高档")
 	await shot("26_styles")
-	await finger.tap(finger.buttons().filter(func(b): return b.text.begins_with("¥") and not b.disabled)[0])
+	await press("选轻奢")
 	await shot("26c_reopen")
 	await press("重新开店")
 	await shot("26d_rename")

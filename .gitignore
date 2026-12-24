@@ -7,4 +7,5 @@
 *.jks
 export_credentials.cfg
 art/styles/*/room_old_raw.png
+art/styles/*/lobby_old_raw.png
 __pycache__/
