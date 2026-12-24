@@ -685,7 +685,7 @@ func _register(h: Dictionary) -> void:
 func _make_company() -> Dictionary:
 	return {
 		"cash": 0, "loans": [], "dscr": 0.0, "dscr_bad": 0, "op_days": [], "neg_days": 0,
-		"jobs": [], "flow": [], "receivables": [], "founded": int(s.day), "wk": _blank_week(),
+		"jobs": [], "flow": [], "receivables": [], "founded": int(s.day), "wk": _blank_week(), "mo": _blank_week(), "seen": _blank_week(), "books": [], "gone": [],
 	}
 
 
@@ -729,7 +729,7 @@ func _make_hotel(lot: Dictionary, title: String, is_player: bool) -> Dictionary:
 			"weekday": int(round(fair / 5.0) * 5), "weekend": int(round(fair * 1.05 / 5.0) * 5),
 			"surge": 10, "discount": 10, "overbook": 0, "cleaners": 0, "desk": 0, "maint": 1, "auto": true, "ota": 1, "member": 0, "pay": 1,
 		},
-		"wk": _blank_week(), "type": "",
+		"wk": _blank_week(), "mo": _blank_week(), "seen": _blank_week(), "books": [], "type": "",
 	}
 	if is_player:  # 钱和贷款都在公司名下（s.co）
 		for k in ["cash", "loans", "dscr", "dscr_bad", "op_days", "neg_days"]:
@@ -1077,6 +1077,8 @@ func _remove_hotel(h: Dictionary) -> void:
 	var id := int(h.id)
 	if not h.managed:
 		s.co.receivables.append_array(h.receivables)
+		_add_week(s.co.mo, month_now(h))  # 这个月已经赚的或亏的，还算公司的
+		s.co.gone.append({"name": place(h) + "（已转走）", "profit": week_profit(h.mo)})
 	s.hotels = s.hotels.filter(func(x): return int(x.id) != id)
 	s.queue = s.queue.filter(func(e): return int(e.get("hotel", -1)) != id)
 	if int(s.event.get("hotel", -1)) == id:
@@ -2953,10 +2955,12 @@ func end_day() -> String:
 	s.clock = 1.0
 	if s.over != "":
 		return "over"
-	if int(s.day) % 7 == 0:
+	var week := int(s.day) % 7 == 0
+	if week:
 		_close_week()
-		return "over" if s.over != "" else "week"
-	return ""
+	if s.over == "" and month_of(int(s.day)) != month_of(int(s.day) - 1):
+		_close_month()
+	return "over" if s.over != "" else ("week" if week else "")
 
 
 ## 过期没处理的事件，按最后一个选项执行。界面每帧调用。返回被自动处理的事件标题。
@@ -4559,9 +4563,8 @@ func _close_week() -> void:
 			"rival_occ": float(o.wk.nights) / maxf(1.0, o.wk.capacity) if not o.is_empty() else 0.0,
 		})
 		h.broken_days = 0
-		var before: Dictionary = h.hist[-1] if not h.hist.is_empty() else {}
 		_fame_week(h)
-		h.report = {"rec": rec, "prev": before, "week": w.duplicate(true), "reasons": _explain(rec, before, w)}
+		h.report = {"rec": rec, "week": w.duplicate(true)}
 		h.hist.append(rec)
 		if h.hist.size() > 26:
 			h.hist.pop_front()
@@ -4583,7 +4586,61 @@ func _close_week() -> void:
 			_note("现金跌到 ¥%s，进入危险区" % money(total.cash))
 	# 玩家在回合之间花的钱记到下一周
 	for h in s.hotels + [s.co]:
+		month_now(h)
 		h.wk = _blank_week()
+		h.seen = _blank_week()
+
+
+# ---------- 每月结算 ----------
+
+## 这家店（或公司）这个月到现在的账。周和月对不齐，所以把每周的账里还没记过的部分补进来；seen 是已经记过的
+func month_now(x: Dictionary) -> Dictionary:
+	for k in x.mo:
+		if x.mo[k] is int or x.mo[k] is float:
+			x.mo[k] += x.wk[k] - x.seen[k]
+	for k in x.wk.complaints:
+		x.mo.complaints[k] = int(x.mo.complaints.get(k, 0)) + int(x.wk.complaints[k]) - int(x.seen.complaints.get(k, 0))
+	x.seen = x.wk.duplicate(true)
+	return x.mo
+
+
+## 自己所有的店加上公司，这个月到现在的利润
+func company_month() -> float:
+	var t := week_profit(month_now(s.co))
+	for h in own():
+		t += week_profit(month_now(h))
+	return t
+
+
+## 月报：每个月都留着，玩家可以翻看
+func _close_month() -> void:
+	var last := int(s.day) - 1
+	var when := {"month": month_of(last), "year": last / 364 + 1}
+	var demand := 0.0
+	var days := 0
+	for d in range(last, maxi(-1, last - 31), -1):
+		if month_of(d) != when.month:
+			break
+		days += 1
+		for seg in SEGMENTS:
+			demand += demand_mean(d, seg)
+	var o := rival()
+	var theirs: Dictionary = month_now(o) if not o.is_empty() else _blank_week()
+	var all := _blank_week()
+	var by: Array = s.co.gone
+	for h in mine():
+		var m := month_now(h)
+		var rec := _week_record(m, rating(h))
+		rec.merge({"demand": demand / days, "rival_price": float(theirs.revenue) / maxf(1.0, theirs.nights), "rival_rating": rating(o) if not o.is_empty() else 0.0})
+		h.books.append(when.merged({"rec": rec, "sum": m, "reasons": _explain(rec, h.books[-1].rec if not h.books.is_empty() else {}, m)}))
+		if not h.managed:
+			_add_week(all, m)
+			by.append({"name": place(h), "profit": rec.profit})
+	_add_week(all, month_now(s.co))
+	s.co.books.append(when.merged({"rec": _week_record(all, rating(player())), "sum": all, "by": by}))
+	s.co.gone = []
+	for h in s.hotels + [s.co]:
+		h.mo = _blank_week()
 
 
 func _week_record(w: Dictionary, stars: float) -> Dictionary:
@@ -4610,6 +4667,7 @@ func _avg_price(h: Dictionary) -> float:
 	return t / h.wk.days.size()
 
 
+## 这个月和上个月比，变化是怎么来的
 func _explain(rec: Dictionary, prev: Dictionary, w: Dictionary) -> Array:
 	var out: Array = []
 	if not prev.is_empty():
@@ -4638,7 +4696,7 @@ func _explain(rec: Dictionary, prev: Dictionary, w: Dictionary) -> Array:
 	for k in w.complaints:
 		if best == "" or int(w.complaints[k]) > int(w.complaints[best]):
 			best = k
-	if best != "" and int(w.complaints[best]) >= 2:
+	if best != "" and int(w.complaints[best]) >= 4:
 		out.append("最多的抱怨：%s（%d 位客人）" % [names[best], w.complaints[best]])
 	if int(w.walked) > 0:
 		var parts: Array = []
@@ -4647,11 +4705,11 @@ func _explain(rec: Dictionary, prev: Dictionary, w: Dictionary) -> Array:
 		if int(w.walked) > int(w.oversold):
 			parts.append("房间没打扫出来造成 %d 位" % (int(w.walked) - int(w.oversold)))
 		out.append("%d 位客人到店没房：%s" % [w.walked, "，".join(parts)])
-	if int(w.turned_away) >= 5:
+	if int(w.turned_away) >= 20:
 		out.append("满房后还有 %d 位客人想订，价格可能偏低" % w.turned_away)
-	if int(w.noshow) >= 2:
+	if int(w.noshow) >= 8:
 		out.append("%d 位客人订了没来，这些房空了一晚" % w.noshow)
-	if float(w.other) >= 1000.0:
+	if float(w.other) >= 4000.0:
 		out.append("一次性支出 ¥%s（维修、赔偿、招聘等）" % money(w.other))
 	return out
 

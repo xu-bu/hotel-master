@@ -103,6 +103,29 @@ func _companies() -> void:
 	check(one.hist[-1].occ > 0.4 and two.hist[-1].occ > 0.4, "两家都有客人：%d%% 和 %d%%" % [one.hist[-1].occ * 100, two.hist[-1].occ * 100])
 	var rec: Dictionary = a.s.history[-1]
 	check(absf(rec.op - one.hist[-1].op - two.hist[-1].op) < 0.01 and absf(rec.revenue - one.hist[-1].revenue - two.hist[-1].revenue) < 0.01, "公司周报等于两家店相加")
+	# 月报：每个月都留着，和每周的账对得上
+	var books: Array = a.s.co.books
+	check(books.map(func(b): return b.month) == [3, 4, 5, 6, 7] and books.all(func(b): return b.year == 1), "25 周，留下 %d 份月报：%s 月" % [books.size(), "、".join(books.map(func(b): return str(b.month)))])
+	var weeks := 0.0
+	for x in a.s.history:
+		weeks += float(x.profit)
+	var months: float = a.company_month()
+	for b in books:
+		months += float(b.rec.profit)
+	check(absf(weeks - months) < 1.0, "每个月的利润加上这个月到今天 ¥%d，等于每周加起来 ¥%d" % [months, weeks])
+	check(absf(a.company_month() - (months - books.reduce(func(sum, b): return sum + float(b.rec.profit), 0.0))) < 0.01, "多看几次，这个月的数不会变")
+	check(one.books.size() == 5 and two.books.size() < 5 and books[-1].by.size() == 2, "新店从开张那个月才有月报；公司月报列出 %s" % ", ".join(books[-1].by.map(func(x): return x.name)))
+	var both: float = one.books[-1].rec.profit + two.books[-1].rec.profit - books[-1].sum.interest - books[-1].sum.other + one.books[-1].sum.other + two.books[-1].sum.other
+	check(absf(books[-1].rec.profit - both) < 1.0, "公司月报等于两家店相加，再减公司自己的开销")
+	check(one.books[-1].sum.nights > 0 and one.books[-1].rec.occ < 1.0 and one.books[-1].sum.capacity in [300, 310], "一个月 30 或 31 天的房间数：%d" % one.books[-1].sum.capacity)
+	var kept = Sim.new()
+	kept.s = bytes_to_var(var_to_bytes(a.s))
+	kept.migrate()
+	check(kept.s.co.books.size() == 5 and is_equal_approx(kept.company_month(), a.company_month()), "存档后月报还在")
+	var left: float = kept.week_profit(kept.month_now(kept.own()[1]))
+	var before: float = kept.company_month()
+	kept._remove_hotel(kept.own()[1])
+	check(is_equal_approx(kept.company_month(), before) and is_equal_approx(kept.s.co.gone[0].profit, left), "转走一家店，它这个月的利润还算在公司里")
 	var alone = start(5, 0, 900000)
 	run(alone, 25)
 	var gap := 0.0

@@ -51,6 +51,8 @@ func _run() -> void:
 			await _test_home()
 			await _test_skip()
 			await _test_kit()
+			await _test_months()
+			await _test_green()
 			await _test_company()
 			await _test_move_staff()
 			await _test_rooms()
@@ -381,8 +383,13 @@ func _test_every_button() -> void:
 			if b.disabled or b.get_meta("current", false) and not place[1].ends_with("员工"):
 				continue  # 灰的，或者点的就是当前已经选中的
 			var before: String = f.look()
+			var green: bool = b.has_meta("act")
+			var money := _money() if place[1] in ui.TABS else ""
 			await tap(b)
 			n += 1
+			if place[1] in ui.TABS:  # 管理界面里时间停着，钱和工程变了就是这个按钮干的
+				check(green or _money() == money, "%s／%s 的“%s”点了花钱或开工，却不是绿色" % [place[0], place[1], text], true)
+				check(not green or ui.overlay == null, "%s／%s 的“%s”只是打开弹窗，不该是绿色" % [place[0], place[1], text], true)
 			check(ui.sfx._ui_player.stream != null, "%s／%s 的“%s”点了没声音" % [place[0], place[1], text], true)
 			check(f.look() != before, "%s／%s 的“%s”点了没反应" % [place[0], place[1], text], true)
 			if ui.overlay != null:
@@ -627,6 +634,55 @@ func _test_kit() -> void:
 
 
 ## 只用手指：开第二家店、切换、选店长
+## 月报：主页显示上个月的，账本里能翻以前每个月
+## 现金、贷款、正在做的事，用来看一个按钮有没有真的做了什么
+func _money() -> String:
+	return str([roundi(ui.sim.live_cash({})), ui.sim.s.co.loans.size(), ui.sim.s.hotels.map(func(h): return h.jobs.size()), ui.sim.s.assets.size()])
+
+
+## 点了马上有结果的按钮是绿色，别的不是
+func _test_green() -> void:
+	var is_green := func(text: String) -> bool: return f.find(text).has_meta("act")
+	await open("有钱，正好出事", "经营")
+	ui._show_hire("desk")
+	await f.wait()
+	check(is_green.call("招") and not is_green.call("关闭") and not is_green.call("员工名单"), "应聘名单里“招”是绿色，“关闭”和“员工名单”不是")
+	ui._show_team("desk")
+	await f.wait()
+	check(not is_green.call("招人") and not is_green.call("辞退"), "员工名单里“招人”和“辞退”只是下一步，不是绿色")
+	ui._confirm("标题", "内容", "好", func(): pass)
+	await f.wait()
+	check(is_green.call("好") and not is_green.call("取消"), "确认框里最后那个按钮是绿色，“取消”不是")
+	ui.close_overlay()
+	await f.wait()
+	check(not is_green.call("回到酒店") and not is_green.call("银行"), "“回到酒店”和切换界面的按钮不是绿色")
+	ui.show_hotel()
+	await f.wait()
+	check(not ui.event_buttons.is_empty() and ui.event_buttons.all(func(b): return b.has_meta("act")), "突发事件的每个选择都是绿色")
+	await open("刚签约，没有员工", "酒店")
+	check(ui.open_button.has_meta("act") and not is_green.call("经营"), "“开业”是绿色")
+
+
+func _test_months() -> void:
+	await open("营业 14 周", "")
+	ui.show_hotel()
+	await f.wait()
+	var books: Array = ui.sim.s.co.books
+	check(books.size() == 3 and "月报（%d 月）" % books[-1].month in f.look() and "周报" not in f.look() and "这个月到今天" in f.look(), "主页显示 %d 月的月报和这个月到今天的利润" % books[-1].month)
+	await tap_text("看以前每个月的利润")
+	check("每个月的利润" in f.look() and books.all(func(b): return "第 1 年 %d 月" % b.month in f.look() and ui._yuan(b.rec.profit) in f.look()), "账本列出 %d 个月，每个月都有利润" % books.size())
+	check("▾ 第 1 年 %d 月" % books[-1].month in f.look() and "▸ 第 1 年 %d 月" % books[0].month in f.look(), "默认展开最新的一个月")
+	await tap_text("▸ 第 1 年 %d 月" % books[0].month)
+	check("▾ 第 1 年 %d 月" % books[0].month in f.look() and ui._yuan(books[0].sum.revenue) in f.look() and ui._yuan(books[-1].sum.revenue) not in f.look(), "点以前的月份，展开那个月的收支")
+	await tap_text("▾ 第 1 年 %d 月" % books[0].month)
+	check("▾" not in f.look(), "再点一次收起")
+	await open("刚签约，没有员工", "账本")
+	check("第一个月结束后" in f.look(), "还没有月报时写明什么时候有")
+	ui.sim.s.day = 30
+	ui.sim.end_day()
+	check(ui.sim.s.co.books.is_empty(), "3 月 30 日还没到月底")
+
+
 func _test_company() -> void:
 	await open("有钱，正好出事", "经营")
 	ui.sim.s.event = {}
