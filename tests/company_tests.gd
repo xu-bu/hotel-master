@@ -69,7 +69,7 @@ func crew(sim, lot: int, mgr := true) -> Dictionary:
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here, _no_room, _shut_now, _kiosk_wear], [_manager_tiers, _managers, _gear, _facilities, _managed, _mood, _wage_delay, _people, _bonds, _romance, _mood_why, _short_staff, _mood_tiers, _mgr_traits], [_renovation, _reopen, _kit, _stars, _fame, _lure, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here, _no_room, _shut_now, _kiosk_wear], [_manager_tiers, _managers, _gear, _facilities, _managed, _mood, _wage_delay, _people, _bonds, _romance, _mood_why, _short_staff, _mood_tiers, _mgr_traits], [_cities, _renovation, _reopen, _kit, _stars, _fame, _lure, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -79,6 +79,61 @@ func _init() -> void:
 				print("（%.1f 秒）" % ((Time.get_ticks_msec() - from) / 1000.0))
 	print("失败 %d 项" % failed)
 	quit(1 if failed else 0)
+
+
+## 两座城市：各用各的数，一局只在一座城市
+func _cities() -> void:
+	check(range(Sim.LOTS.size()).all(func(i): return int(Sim.LOTS[i].id) == i), "地段编号就是在表里的位置")
+	for k in Sim.CITIES:
+		var c: Dictionary = Sim.CITIES[k]
+		check(Sim.CITIES.hz.keys().all(func(x): return c.has(x)) and ["family", "business"].all(func(x): return c.season[x].size() == 12 and absf(c.season[x].reduce(func(a, b): return a + b) / 12.0 - 1.0) < 0.03), "%s：每一项都有数，十二个月的淡旺季平均是 1" % c.name)
+		var lots: Array = Sim.city_lots(k)
+		check(lots.size() >= 15 and ["一流", "好", "普通", "差"].all(func(r): return lots.any(func(l): return Sim.lot_rank(l) == r)), "%s：%d 个地段，四种水平都有" % [c.name, lots.size()])
+	# 同样的楼放在两座城市，差的只是城市的数
+	var hz := {"lot": 0}
+	var sz := {"lot": 15}
+	check(is_equal_approx(Sim.fair_price_of(sz, 1.0, 80.0) / Sim.fair_price_of(hz, 1.0, 80.0), 325.0 / 285.0), "深圳的经济型房价是杭州的 1.14 倍")
+	check(is_equal_approx(Sim.tier_price(hz, 5), float(Sim.TIERS[5].price)) and Sim.tier_price(sz, 5) > Sim.tier_price(hz, 5) and is_equal_approx(Sim.tier_price(sz, 2), Sim.tier_price(hz, 2)), "高档以上深圳贵得更多，简装的倍数一样")
+	check(Sim.unit_cost(sz, "clean") == int(Sim.unit_cost(hz, "clean") * 1.25), "深圳的装修每平方米贵四分之一")
+	check(Sim.wages_month(sz, 1, 1, 1) == 6100 + 6300 + 2950 and Sim.wages_month(hz, 1, 1, 1) == 6200 + 5900 + 2800, "两座城市的工资不同")
+	check(Sim.takeover_fee(Sim.LOTS[18]) > Sim.takeover_fee(Sim.LOTS[21]), "转让费跟着各区走：科技园比坂田贵")
+	# 开一局深圳
+	var g = Sim.new()
+	g.new_game(5)
+	var plan := {"style": "clean", "sign": "测试"}
+	check(g.cash_after_signing(Sim.site(15, true), Sim.least_crew(Sim.LOTS[15]), plan) > 60000, "深圳开局开得起一家 10 间房的简装店")
+	g = start(5, 15, 900000)
+	var h: Dictionary = g.player()
+	check(g.s.city == "sz" and int(h.price_months) == 350 and Sim.wage_of(h, "desk") == 6100, "第一家店在深圳，整局按深圳算")
+	var names: Array = g.s.calendar.map(func(e): return e.name)
+	check(names.any(func(n): return n in ["电子展", "文博会"]) and not "行业展会" in names, "大事表换成深圳的")
+	check(g.expand_blocker(1, {}, {"sign": "测试"}) == "这栋楼不在深圳" and not g.expand(1, {}, {"sign": "测试"}), "深圳的公司不能去杭州开分店")
+	check(g.s.hotels.all(func(o): return Sim.city_id(o) == "sz"), "对手也在深圳")
+	run(g, 60)
+	check(g.s.over == "" and g.s.hotels.all(func(o): return Sim.city_id(o) == "sz"), "东门（普通地段，破旧）经营 60 周没有破产，城市没有串")
+	var storms := {}
+	for seed_no in 12:
+		var x = Sim.new()
+		x.new_game(seed_no + 1)
+		x.choose_lot(15, {"desk": 2, "cleaners": 2})
+		x.s.day = 300  # 一次排好一整年的大事
+		x._extend_calendar()
+		for e in x.s.calendar:
+			if e.name in ["台风", "暴雨预警"]:
+				storms[e.name] = storms.get(e.name, []) + [Sim.month_of(int(e.start))]
+	check(storms.has("台风") and storms["台风"].all(func(m): return m >= 6 and m <= 10) and storms.get("暴雨预警", []).all(func(m): return m < 6 or m > 10), "深圳 6 到 10 月来的是台风，别的月份是暴雨：%s" % storms)
+	var again = start(5, 0)
+	check(again.s.city == "hz" and again.s.calendar.all(func(e): return e.name != "台风"), "换一局在杭州开店，还是杭州")
+	for id in range(15, 32):  # 每个深圳地段都能开起来
+		var each = Sim.new()
+		each.new_game(3)
+		each.choose_lot(id, Sim.least_crew(Sim.LOTS[id]))
+		each.s.co.cash = 3000000
+		each.player().bare = false
+		each.player().free_days = 0
+		each.open_hotel()
+		run(each, 3)
+		check(each.s.over == "" and each.player().hist[-1].occ > 0.0, "%s（%s地段）有客人住" % [Sim.LOTS[id].area, Sim.lot_rank(Sim.LOTS[id])])
 
 
 func _companies() -> void:
@@ -498,7 +553,7 @@ func _fame() -> void:
 		var after := [Sim.place_of(p, "level"), Sim.place_of(p, "cap"), Sim.lot_pull(p, "business")]
 		var better: bool = after[0] > before[0] and after[1] > before[1] and after[2] > before[2]
 		check(better if id != 1 else after == before, "%s走红：能卖的价 %.2f → %.2f" % [Sim.LOTS[id].area, before[0], after[0]])
-	check(absf(Sim.good_place("level") - 1.0267) < 0.001 and absf(Sim.good_place("cap") - 370.0) < 0.1, "“好”地段的平均水平")
+	check(absf(Sim.good_place({"lot": 0}, "level") - 1.0267) < 0.001 and absf(Sim.good_place({"lot": 0}, "cap") - 370.0) < 0.1, "“好”地段的平均水平")
 
 	# 同一局，只差有没有红：客人更多，差评更多，房间旧得更快
 	var out := []

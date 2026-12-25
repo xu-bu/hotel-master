@@ -65,7 +65,7 @@ func _init() -> void:
 
 	for lot in Sim.LOTS:
 		var idle = start(3, int(lot.id), 0, 0)
-		run(idle, 60)
+		run(idle, 80)
 		check(idle.s.over == "bankrupt" and nights(idle) == 0.0, "%s：不雇人没有客人，第 %d 周破产" % [lot.area, idle.week_no()])
 
 	var short = start(3, 4, 1, 1)
@@ -210,7 +210,7 @@ func _init() -> void:
 	for i in 13:
 		g.s.history[-1 - i].op = 30000.0
 	for lot in Sim.LOTS:
-		var years: float = g.base_price({"lot": lot.id, "price_months": Sim.PRICE_MONTHS}) / (lot.rent * 12.0)
+		var years: float = g.base_price({"lot": lot.id, "price_months": Sim.town(lot).price_months}) / (lot.rent * 12.0)
 		check(years >= 20.0 and years <= 30.0, "%s：楼价等于 %.0f 年租金" % [lot.area, years])
 	var worth: float = g.net_worth()
 	for i in 13:

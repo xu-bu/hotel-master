@@ -3,6 +3,7 @@ extends SceneTree
 const Sim = preload("res://sim/sim.gd")
 const Finger = preload("res://tests/finger.gd")
 const PhotoView = preload("res://ui/photo_view.gd")
+const MapView = preload("res://ui/map_view.gd")
 const HotelView = preload("res://ui/hotel_view.gd")
 const SCREENS := [Vector2i(1280, 800), Vector2i(2048, 1536), Vector2i(2400, 1080)]  # 16:10、4:3、长屏
 var ui
@@ -57,6 +58,7 @@ func _run() -> void:
 			await _test_move_staff()
 			await _test_rooms()
 			await _test_photos()
+			await _test_cities()
 			await _test_styles()
 			await _test_two_kinds()
 	await _test_mood_and_stars()
@@ -133,7 +135,7 @@ func _make_states() -> void:
 	sim.expand(6, {"desk": 1, "cleaners": 3, "mgr": who, "kiosk": true})
 	sim.player().corp = [{"name": "一家设计院", "rooms": 3, "price": 300, "until": int(sim.s.day) + 60}]
 	sim.player().gear = {"bed": {"rooms": [0, 1, 2], "day": int(sim.s.day)}}
-	var spare: Array = Sim.LOTS.filter(func(l): return sim.lot_user(l.id).is_empty())
+	var spare: Array = Sim.city_lots(sim.s.city).filter(func(l): return sim.lot_user(l.id).is_empty())
 	sim._answer_managed({"lot": spare[0].id, "base": 0.04, "bonus": 0.1, "who": "两兄弟", "day": int(sim.s.day)}, 0)
 	for i in 3:
 		var r: String = sim.advance()
@@ -794,6 +796,31 @@ func _test_facilities() -> void:
 
 func _kind() -> String:
 	return ui.gallery.pages[ui.gallery.index].kind
+
+
+## 换城市：地图、地段、钱都跟着变；标签不互相挡，也不出地图
+func _test_cities() -> void:
+	await open("", "选楼")
+	for place in [["杭州", "hz", "河坊街"], ["深圳", "sz", "东门"]]:
+		await tap_text(place[0])
+		var map: Control = ui.find_children("*", "Control", true, false).filter(func(x): return x is MapView)[0]
+		var tags: Array = map.get_children().filter(func(x): return x is Button)
+		check(map.city == place[1] and tags.size() == Sim.city_lots(place[1]).size() and "在%s选一栋楼" % place[0] in f.look() and place[2] in f.look(), "切到%s，地图上是它的 %d 个地段" % [place[0], tags.size()])
+		var area: Rect2 = map.get_global_rect().grow(1.0)
+		for i in tags.size():
+			var box: Rect2 = tags[i].get_global_rect()
+			check(area.encloses(box), "%s的标签没有超出地图：%s" % [place[0], tags[i].text.get_slice("\n", 0)], true)
+			for k in i:
+				check(not box.grow(-1.0).intersects(tags[k].get_global_rect()), "标签不重叠：%s 和 %s" % [tags[i].text.get_slice("\n", 0), tags[k].text.get_slice("\n", 0)], true)
+	check("¥400,000" in f.look(), "深圳的启动资金是 ¥400,000")
+	await tap_text("华强北")
+	check("振华里" in f.look() and f.find("下一步：起名") == null, "点得开深圳的地段；开局的钱接不起华强北（一流地段，简装）")
+	await tap_text("东门")
+	await tap_text("下一步：起名")
+	check(not "杭州" in f.look(), "起名页面不再出现杭州")
+	await tap_text("返回")
+	await tap_text("杭州")
+	check("¥300,000" in f.look(), "换回杭州，启动资金跟着变")
 
 
 ## 照片：选楼时、自己的店里都能点开和关上；没有照片的楼照常；翻修后换照片

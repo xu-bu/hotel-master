@@ -121,7 +121,7 @@ static func _expand(sim, st: Dictionary) -> void:
 	if sim.own().size() >= 6 or sim.s.history.size() < 13:
 		return
 	var best := -1
-	for lot in Sim.LOTS:
+	for lot in Sim.city_lots(sim.s.city):
 		if sim.lot_user(int(lot.id)).is_empty() and int(lot.id) != 4 and int(lot.rooms) < 50 and (best < 0 or lot.rooms > Sim.LOTS[best].rooms):
 			best = int(lot.id)
 	if best < 0:

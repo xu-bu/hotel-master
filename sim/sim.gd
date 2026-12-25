@@ -334,7 +334,7 @@ const SERVICE_DAYS := 2
 const ROLE_NAME := {"desk": "前台", "cleaners": "客房员工", "tech": "维修工"}
 const SHORT_WHY := {"desk": "客人排队办入住，差评变多，员工心情变差", "cleaners": "打扫不完，脏房卖不出去，员工越来越累", "tech": "设备更容易坏，房间旧得更快"}
 
-## 地段是杭州真实的区域，门牌是虚构的。look 是这栋楼自带的建筑风格。租金按 DATA.md 里的每间房月租估算
+## 地段是真实的区域，门牌是虚构的。city 是哪座城市，不写就是杭州；编号就是在表里的位置。look 是这栋楼自带的建筑风格。租金按 DATA.md 里的每间房月租估算
 ## 两种楼。
 ## 接手：原老板不干了，付转让费接过来。style 是现有风格，不写就是破旧。每个区域只有一家，签约前要起新名字，可以翻新，也可以换档次和风格。
 ## 空楼（bare）：自己起名、选风格、付装修费，有装修免租期。每个区域都有，想开几家开几家。写了 bare 的区域没有店转让。
@@ -354,7 +354,41 @@ const LOTS := [
 	{"id": 12, "bare": true, "plain": {"business": -0.7, "family": -0.6}, "need": "来看病的人和家属", "look": "医院旁的老居民楼", "area": "半山", "max_floors": 4, "foundation": 3, "cap": 330, "name": "半山桥弄 6 号", "rooms": 12, "floors": 2, "rent": 8800, "business": 0.0, "family": 0.75, "level": 0.80, "cond": 60, "x": 0.71, "y": 0.055, "note": "肿瘤医院旁边。病人和家属常年要住，只要便宜干净"},
 	{"id": 13, "bare": true, "plain": {"business": -0.6, "family": -0.8}, "need": "批发商和货车司机", "look": "路边的自建楼", "area": "勾庄", "max_floors": 4, "foundation": 3, "cap": 330, "name": "勾庄里 3 号", "rooms": 12, "floors": 2, "rent": 8800, "business": 0.70, "family": 0.0, "level": 0.80, "cond": 60, "x": 0.29, "y": 0.055, "note": "农副产品批发市场旁边。半夜进货的人要找地方睡"},
 	{"id": 14, "bare": true, "plain": {"business": -0.6, "family": -0.8}, "need": "来干活和找工作的人", "look": "工厂区的自建楼", "area": "瓜沥", "max_floors": 4, "foundation": 3, "cap": 330, "name": "瓜沥里 11 号", "rooms": 12, "floors": 2, "rent": 8800, "business": 0.60, "family": 0.15, "level": 0.80, "cond": 60, "x": 0.88, "y": 0.935, "note": "工厂多。来干活、找工作的人先住几晚"},
+	# 深圳。每间房的租金和转让费（fee）按各区的挂牌，见 DATA.md
+	{"id": 15, "city": "sz", "look": "八十年代的老旅馆", "area": "东门", "max_floors": 4, "foundation": 3, "cap": 345, "name": "晒布里 7 号", "rooms": 10, "floors": 2, "rent": 18300, "business": 0.05, "family": 0.35, "level": 0.95, "cond": 62, "x": 0.71, "y": 0.6, "note": "罗湖老商圈，离口岸近。逛街的人多，但楼老、设备旧"},
+	{"id": 16, "city": "sz", "style": "clean", "fee": 33300, "look": "九十年代瓷砖小楼", "area": "华强北", "max_floors": 5, "foundation": 3, "cap": 480, "name": "振华里 18 号", "rooms": 12, "floors": 2, "rent": 29700, "business": 0.6, "family": -0.1, "level": 1.12, "cond": 78, "x": 0.54, "y": 0.56, "note": "电子市场旁边。来进货和采购的人多，周末也有客人"},
+	{"id": 17, "city": "sz", "style": "clean", "fee": 33300, "look": "临街小楼", "area": "福田口岸", "max_floors": 5, "foundation": 3, "cap": 470, "name": "渔农里 6 号", "rooms": 12, "floors": 2, "rent": 29500, "business": 0.2, "family": 0.5, "level": 1.10, "cond": 76, "x": 0.5, "y": 0.8, "note": "过关就到。周末和假期，香港过来的客人多"},
+	{"id": 18, "city": "sz", "style": "loft", "fee": 51900, "look": "现代玻璃幕墙", "area": "科技园", "max_floors": 8, "foundation": 4, "cap": 500, "name": "粤海里 26 号", "rooms": 12, "floors": 2, "rent": 40000, "business": 0.7, "family": -0.5, "level": 1.18, "cond": 80, "x": 0.26, "y": 0.58, "note": "大公司扎堆。工作日满房，周末冷清，租金很贵"},
+	{"id": 19, "city": "sz", "closed": true, "look": "老式招待所", "area": "深圳北站", "max_floors": 6, "foundation": 4, "cap": 335, "name": "民治里 55 号", "rooms": 18, "floors": 3, "rent": 16400, "business": 0.4, "family": 0.3, "level": 0.86, "cond": 62, "x": 0.36, "y": 0.335, "note": "高铁站附近的城中村。房间多、单价低，没电梯，3 楼客人会抱怨"},
+	{"id": 20, "city": "sz", "style": "clean", "fee": 23800, "look": "简洁的路边小楼", "area": "宝安机场", "max_floors": 4, "foundation": 3, "cap": 315, "name": "福永里 9 号", "rooms": 16, "floors": 2, "rent": 17000, "business": 0.3, "family": -0.2, "level": 0.82, "cond": 74, "x": 0.13, "y": 0.27, "note": "机场和国际会展中心都不远。赶飞机和参展的人住"},
+	{"id": 21, "city": "sz", "style": "loft", "fee": 15000, "look": "红砖园区楼", "area": "坂田", "big": 2.0, "lift": true, "max_floors": 6, "foundation": 4, "cap": 410, "name": "雪象里 12 号", "rooms": 24, "floors": 4, "rent": 45900, "business": 0.5, "family": -0.4, "level": 1.00, "cond": 78, "x": 0.54, "y": 0.27, "note": "科技公司总部旁边。工作日出差的人多，周末冷清"},
+	{"id": 22, "city": "sz", "closed": true, "style": "clean", "fee": 15000, "look": "彩色公寓楼", "area": "龙岗大运", "big": 2.6, "lift": true, "max_floors": 6, "foundation": 5, "cap": 290, "name": "龙翔里 40 号", "rooms": 32, "floors": 4, "rent": 53000, "business": 0.1, "family": 0.2, "level": 0.79, "cond": 72, "x": 0.73, "y": 0.25, "note": "大学城和体育场馆。房间多、单价低，靠数量赚钱"},
+	{"id": 23, "city": "sz", "bare": true, "look": "白色极简新楼", "area": "前海", "big": 2.3, "lift": true, "max_floors": 6, "foundation": 5, "cap": 440, "name": "桂湾里 6 号", "rooms": 28, "floors": 4, "rent": 80000, "business": 0.6, "family": -0.1, "level": 1.06, "cond": 84, "x": 0.12, "y": 0.46, "note": "新的金融和商务区。楼新、公司多，租金不便宜"},
+	{"id": 24, "city": "sz", "bare": true, "look": "海边的旧厂房", "area": "蛇口", "big": 1.7, "max_floors": 4, "foundation": 4, "cap": 455, "name": "渔村路 21 号", "rooms": 20, "floors": 3, "rent": 67100, "business": 0.2, "family": 0.4, "level": 1.08, "cond": 74, "x": 0.16, "y": 0.785, "note": "海边的老工业区，餐厅酒吧多，外国人也多。没有电梯"},
+	{"id": 25, "city": "sz", "bare": true, "look": "花园里的小楼", "area": "华侨城", "max_floors": 3, "foundation": 3, "cap": 465, "name": "香山里 3 号", "rooms": 12, "floors": 2, "rent": 39000, "business": -0.1, "family": 0.8, "level": 1.12, "cond": 72, "x": 0.36, "y": 0.68, "note": "世界之窗和欢乐谷旁边。周末和暑假家庭客多"},
+	{"id": 26, "city": "sz", "bare": true, "look": "玻璃幕墙高楼", "area": "会展中心", "big": 5.2, "lift": true, "max_floors": 9, "foundation": 8, "cap": 495, "name": "福华里 8 号", "rooms": 64, "floors": 8, "rent": 410600, "business": 0.7, "family": 0.0, "level": 1.16, "cond": 84, "x": 0.44, "y": 0.445, "note": "福田的中心。房间最多，租金比杭州最贵的楼还高一倍多"},
+	{"id": 27, "city": "sz", "bare": true, "resort": true, "look": "山海之间的旧疗养院", "area": "大梅沙", "big": 4.6, "lift": true, "max_floors": 4, "foundation": 4, "cap": 465, "name": "盐梅里 2 号", "rooms": 56, "floors": 4, "rent": 144500, "business": -0.2, "family": 0.7, "level": 1.10, "cond": 80, "x": 0.85, "y": 0.42, "note": "海滨浴场旁边，能改成度假村。房间够评五星"},
+	{"id": 28, "city": "sz", "bare": true, "resort": true, "look": "海边渔村的民房", "area": "较场尾", "max_floors": 3, "foundation": 3, "cap": 435, "name": "鹏城里 3 号", "rooms": 12, "floors": 2, "rent": 16000, "business": -1.0, "family": 0.6, "level": 1.03, "cond": 72, "x": 0.87, "y": 0.64, "note": "大鹏的民宿村。周末和夏天热闹，平时几乎没人"},
+	{"id": 29, "city": "sz", "bare": true, "plain": {"business": -0.6, "family": -0.8}, "need": "来进厂和找工作的人", "look": "工业区的自建楼", "area": "观澜", "max_floors": 4, "foundation": 3, "cap": 376, "name": "观澜里 11 号", "rooms": 12, "floors": 2, "rent": 7900, "business": 0.60, "family": 0.15, "level": 0.77, "cond": 60, "x": 0.38, "y": 0.075, "note": "大电子厂的北门外。来面试、等着进厂的人先住几晚"},
+	{"id": 30, "city": "sz", "bare": true, "plain": {"business": -0.6, "family": -0.8}, "need": "批发商和货车司机", "look": "路边的自建楼", "area": "平湖", "max_floors": 4, "foundation": 3, "cap": 376, "name": "平湖里 3 号", "rooms": 12, "floors": 2, "rent": 9300, "business": 0.70, "family": 0.0, "level": 0.77, "cond": 60, "x": 0.63, "y": 0.105, "note": "农产品批发市场和物流园旁边。半夜进货的人要找地方睡"},
+	{"id": 31, "city": "sz", "bare": true, "plain": {"business": -0.7, "family": -0.6}, "need": "来看病的人和家属", "look": "医院旁的城中村楼", "area": "宝荷", "max_floors": 4, "foundation": 3, "cap": 376, "name": "宝荷里 6 号", "rooms": 12, "floors": 2, "rent": 9300, "business": 0.0, "family": 0.75, "level": 0.77, "cond": 60, "x": 0.87, "y": 0.12, "note": "肿瘤医院旁边。病人和家属常年要住，只要便宜干净"},
 ]
+
+## 每座城市自己的数。没写的都按杭州。依据见 DATA.md 的“深圳”
+## price 经济型参考房价；class 各档房价是经济型的几倍，没写的用 TIERS 里的；demand 客流是杭州的几倍；
+## fit 装修造价是杭州的几倍；price_months 楼价是月租的几倍；mgr 店长的底薪；storm 哪几个月的暴雨换成台风
+const CITIES := {
+	"hz": {"name": "杭州", "cash": START_CASH, "price": PRICE_BASE, "class": {}, "demand": 1.0, "season": SEASON, "wage": WAGE_MONTH, "mgr": 5900, "fit": 1.0, "price_months": PRICE_MONTHS, "corps": CORP_NAMES, "rivals": RIVAL_NAMES,
+		"shows": ["行业展会", "音乐节", "城市马拉松", "医学年会"], "storm": []},
+	"sz": {"name": "深圳", "cash": 400000, "price": 325.0, "class": {3: 1.72, 4: 2.31, 5: 3.60, 6: 3.60}, "demand": 1.09, "wage": {"desk": 6100, "cleaners": 6300, "tech": 2950}, "mgr": 6000, "fit": 1.25, "price_months": 350,
+		"season": {
+			"family": [0.95, 1.08, 1.05, 0.95, 1.12, 1.12, 0.90, 1.15, 0.98, 0.95, 0.86, 0.98],
+			"business": [1.12, 1.06, 1.07, 1.00, 0.95, 0.92, 0.99, 0.96, 1.12, 0.93, 1.00, 0.82],
+		},
+		"corps": ["一家无人机公司", "一家电子厂", "一家游戏公司", "一家物流公司", "一家跨境电商公司", "一家芯片公司"],
+		"rivals": ["鹏程酒店", "南海旅馆", "望海楼", "木棉客栈", "荔园酒店", "湾畔小筑"],
+		"shows": ["电子展", "音乐节", "城市马拉松", "文博会"], "storm": [6, 7, 8, 9, 10]},
+}
 
 ## 特殊地段（need）：租金低，旁边有必须要住的人（need）。只有这里能开廉价档：客人直接上门的多，少付佣金；用品和开业的东西都简单。
 ## 也能升级成别的档次，但必须要住的人就不来了，只剩普通客人（plain）
@@ -390,6 +424,21 @@ static func _poisson(r: RandomNumberGenerator, mean: float) -> int:
 	return k
 
 
+# ---------- 城市 ----------
+
+## 一栋楼或者一家酒店在哪座城市
+static func city_id(x: Dictionary) -> String:
+	return LOTS[int(x.get("lot", x.get("id", 0)))].get("city", "hz")
+
+
+static func town(x: Dictionary) -> Dictionary:
+	return CITIES[city_id(x)]
+
+
+static func city_lots(city: String) -> Array:
+	return LOTS.filter(func(lot): return city_id(lot) == city)
+
+
 # ---------- 开局 ----------
 
 func new_game(game_seed: int) -> void:
@@ -400,7 +449,7 @@ func new_game(game_seed: int) -> void:
 		"history": [], "timeline": [], "last_report": {},
 		"rival_lag": [], "rival_gap": 0, "rival_count": 0, "rules": 3,
 		"econ": [], "credit": 50.0, "news": [], "assets": [], "bonds": [], "deals": 0,
-		"co": {}, "sel": 0, "next_id": 0,
+		"co": {}, "sel": 0, "next_id": 0, "city": "hz",
 	}
 	_extend_calendar()
 	_extend_econ()
@@ -408,7 +457,7 @@ func new_game(game_seed: int) -> void:
 
 ## 旧版本的存档缺少新字段，用默认值补上
 func migrate() -> void:
-	var fresh := {"clock": 1.0, "queue": [], "econ": [], "credit": 50.0, "news": [], "assets": [], "bonds": [], "deals": 0, "co": {}, "sel": 0, "next_id": 0, "rules": 1}
+	var fresh := {"clock": 1.0, "queue": [], "econ": [], "credit": 50.0, "news": [], "assets": [], "bonds": [], "deals": 0, "co": {}, "sel": 0, "next_id": 0, "city": "hz", "rules": 1}
 	for k in fresh:
 		if not s.has(k):
 			s[k] = fresh[k]
@@ -493,7 +542,7 @@ func opening_cost(lot: Dictionary, build := {}) -> int:
 static func takeover_fee(lot: Dictionary) -> int:
 	if lot.get("style", "") == "":
 		return 0
-	return int(snappedf(FEE_ROOM * int(lot.rooms) * maxf(0.0, float(lot.cond) - 50.0) / 25.0, 1000.0))
+	return int(snappedf(int(lot.get("fee", FEE_ROOM)) * int(lot.rooms) * maxf(0.0, float(lot.cond) - 50.0) / 25.0, 1000.0))
 
 
 ## 空楼按选好的风格装修要多少钱
@@ -563,6 +612,11 @@ func first_rent(lot: Dictionary) -> int:
 func choose_lot(lot_id: int, crew := {}, build := {}) -> void:
 	var lot := site(lot_id, _build_is_bare(lot_id, build))
 	var left := cash_after_signing(lot, crew, build) + fit_out_cost(lot, build.get("style", ""))  # 装修费在开工时付
+	if s.city != city_id(lot):  # 第一家店在哪，这一局就在哪座城市
+		s.city = city_id(lot)
+		s.calendar = []
+		s.calendar_until = 0
+		_extend_calendar()
 	s.co = _make_company()
 	s.co.cash = left
 	s.hotels = []
@@ -609,6 +663,8 @@ static func _build_is_bare(lot_id: int, build: Dictionary) -> bool:
 ## 为什么不能租这栋；空字符串表示可以
 func expand_blocker(lot_id: int, crew := {}, build := {}) -> String:
 	var lot := site(lot_id, _build_is_bare(lot_id, build))
+	if city_id(lot) != s.city:
+		return "这栋楼不在%s" % CITIES[s.city].name
 	if not lot.get("bare", false) and takeover_blocker(lot_id) != "":
 		return takeover_blocker(lot_id)
 	if lot_blocker(lot) != "":
@@ -695,7 +751,7 @@ static func _people(crew: Dictionary) -> int:
 
 ## 签约当天付完押金、首月租金、开业费、转让费或装修费、招聘费还剩多少
 func cash_after_signing(lot: Dictionary, crew := {}, build := {}) -> int:
-	var have: int = START_CASH - INSPECT_COST * s.get("scouted", []).size() if s.hotels.is_empty() else mini(int(s.co.cash), int(live_cash({})))
+	var have: int = int(town(lot).cash) - INSPECT_COST * s.get("scouted", []).size() if s.hotels.is_empty() else mini(int(s.co.cash), int(live_cash({})))
 	return have - signing_cost(lot, crew, build) - fit_out_cost(lot, build.get("style", ""))
 
 
@@ -709,7 +765,7 @@ static func _kiosk(crew: Dictionary) -> int:
 
 
 func _make_hotel(lot: Dictionary, title: String, is_player: bool) -> Dictionary:
-	var fair := fair_price_of(float(lot.level), float(lot.cond))
+	var fair := fair_price_of(lot, float(lot.level), float(lot.cond))
 	var style: String = lot.get("style", "" if is_player else "clean")
 	var h := {
 		"sign": lot.name, "bare": is_player and lot.get("bare", false), "built": is_player and lot.get("bare", false), "renewed": false, "free_days": FREE_DAYS if is_player and lot.get("bare", false) else 0,
@@ -721,7 +777,7 @@ func _make_hotel(lot: Dictionary, title: String, is_player: bool) -> Dictionary:
 		"tough": false, "prepaid": 0, "bond_day": -1, "direct": 0.0, "corp": [], "deal": {}, "fee_due": 0.0,
 		"mood": MOOD_OK, "perks": [], "star": 0, "star_day": 0,
 		"fame": 0.0, "fame_weeks": 0, "viral": false, "note_day": -99, "kiosk": not is_player, "kiosk_wear": 0.0, "kiosk_broken": false,  # 对手都装了自助机
-		"owned": false, "price_months": PRICE_MONTHS, "jobs": [], "board": [], "flow": [], "tech": 0,
+		"owned": false, "price_months": int(town(lot).price_months), "jobs": [], "board": [], "flow": [], "tech": 0,
 		"loans": [],
 		"lift": bool(lot.get("lift", false)), "lift_days": 0, "lift_wear": 0.0, "lift_broken": 0, "build": {}, "foundation": int(lot.foundation), "broken": 0, "broken_days": 0, "neg_days": 0, "opened": int(s.day),
 		"receivables": [], "wages_due": 0.0, "util_due": 0.0, "team": {"desk": [], "cleaners": [], "tech": []}, "shut": 0, "withhold_pay": false, "arrears": false, "wage_delays": 0, "arbitrations": 0, "reviews": [], "quotes": [],
@@ -749,15 +805,15 @@ func _blank_week() -> Dictionary:
 func _spawn_rival() -> void:
 	var r := _rng(int(s.day), 90)
 	var free: Array = []
-	for lot in LOTS:
+	for lot in city_lots(s.city):
 		if big(lot) == 1.0 and not lot.has("need") and lot_user(int(lot.id)).is_empty():
 			free.append(lot)
 	if free.is_empty():
 		return
 	var lot: Dictionary = free[r.randi() % free.size()]
-	var h := _make_hotel(lot, RIVAL_NAMES[r.randi() % RIVAL_NAMES.size()], false)
+	var h := _make_hotel(lot, CITIES[s.city].rivals[r.randi() % CITIES[s.city].rivals.size()], false)
 	h.type = ["low", "high", "follow", "chance"][r.randi() % 4]
-	h.cash = START_CASH - deposit(lot) - opening_cost(lot) - int(lot.rent)
+	h.cash = int(town(lot).cash) - deposit(lot) - opening_cost(lot) - int(lot.rent)
 	h.policy.maint = {"low": 0, "high": 2, "follow": 1, "chance": 1}[h.type]
 	h.policy.cleaners = min_cleaners(h)
 	h.policy.desk = min_desk(h)
@@ -915,19 +971,20 @@ static func upkeep(h: Dictionary) -> int:
 	return mini(int(h.policy.maint), 1 if int(h.tech) < maxi(1, need_staff("tech", h)) else 2)
 
 
-static func wages_month(desk: int, cleaners: int, tech: int) -> int:
-	return desk * int(WAGE_MONTH.desk) + cleaners * int(WAGE_MONTH.cleaners) + tech * int(WAGE_MONTH.tech)
+static func wages_month(where: Dictionary, desk: int, cleaners: int, tech: int) -> int:
+	var wage: Dictionary = town(where).wage
+	return desk * int(wage.desk) + cleaners * int(wage.cleaners) + tech * int(wage.tech)
 
 
 static func wages_week(h: Dictionary) -> float:
 	var people := int(h.policy.desk) + int(h.policy.cleaners) + int(h.tech)
-	var base := wages_month(int(h.policy.desk), int(h.policy.cleaners), int(h.tech)) * (1.0 + float(PAY[h.policy.get("pay", 1)]))
+	var base := wages_month(h, int(h.policy.desk), int(h.policy.cleaners), int(h.tech)) * (1.0 + float(PAY[h.policy.get("pay", 1)]))
 	return (base + people * perk_cost(h) + int(h.get("mgr", {}).get("wage", 0))) * 12.0 / 52.0
 
 
 ## 一个岗位每人每月的工资，按这家店定的水平
 static func wage_of(h: Dictionary, role: String) -> int:
-	return int(round(float(WAGE_MONTH[role]) * (1.0 + float(PAY[h.policy.pay])) / 10.0) * 10)
+	return int(round(float(town(h).wage[role]) * (1.0 + float(PAY[h.policy.pay])) / 10.0) * 10)
 
 
 ## 每人每月的福利开销
@@ -957,17 +1014,22 @@ static func money(v: float) -> String:
 	return ("-" if v <= -0.5 else "") + t + out
 
 
-static func fair_price_of(level: float, cond: float) -> float:
-	return PRICE_BASE * level * (0.62 + 0.45 * cond / 100.0)
+static func fair_price_of(where: Dictionary, level: float, cond: float) -> float:
+	return float(town(where).price) * level * (0.62 + 0.45 * cond / 100.0)
 
 
 func fair_price(h: Dictionary) -> float:
-	return fair_price_of(place_of(h, "level"), float(h.cond)) * class_price(h) * (1.0 + gear_sum(h, "price") + fac_sum(h, "price"))
+	return fair_price_of(h, place_of(h, "level"), float(h.cond)) * class_price(h) * (1.0 + gear_sum(h, "price") + fac_sum(h, "price"))
+
+
+## 这座城市里，一档的房价是经济型的几倍
+static func tier_price(where: Dictionary, grade: int) -> float:
+	return float(town(where).class.get(grade, TIERS[grade].price))
 
 
 ## 档次和星级把房价抬高到几倍
 static func class_price(h: Dictionary) -> float:
-	return float(TIERS[h.grade].price) * (1.0 + float(STARS.get(int(h.star), {}).get("price", 0.0)))
+	return tier_price(h, int(h.grade)) * (1.0 + float(STARS.get(int(h.star), {}).get("price", 0.0)))
 
 
 ## 已装设备在某一项上的总效果，按装了的房间比例算。快用坏的只剩一半效果
@@ -1106,7 +1168,7 @@ func base_price(h: Dictionary) -> float:
 ## 楼的市价，随经济周期波动。加盖和电梯只能收回一部分成本。
 func building_value(h: Dictionary) -> float:
 	var lot: Dictionary = LOTS[h.lot]
-	var extra: float = maxi(0, int(h.floors) - int(lot.floors)) * per_floor(h) * FLOOR_ROOM_COST * 0.8
+	var extra: float = maxi(0, int(h.floors) - int(lot.floors)) * per_floor(h) * FLOOR_ROOM_COST * float(town(h).fit) * 0.8
 	if h.lift and not LOTS[h.lot].get("lift", false):
 		extra += LIFT_COST * 0.6
 	return (base_price(h) + extra) * (1.0 + 0.22 * econ(int(s.day)))
@@ -1264,7 +1326,7 @@ func buy_building(months := MORTGAGE_MONTHS, h := player(), part := 1.0) -> bool
 # ---------- 加盖和电梯 ----------
 
 func floor_cost(h: Dictionary) -> int:
-	return per_floor(h) * FLOOR_ROOM_COST + PERMIT_FEE + (FOUNDATION_COST if int(h.floors) >= int(h.foundation) else 0)
+	return int(per_floor(h) * FLOOR_ROOM_COST * float(town(h).fit)) + PERMIT_FEE + (FOUNDATION_COST if int(h.floors) >= int(h.foundation) else 0)
 
 
 ## 为什么现在不能加盖；空字符串表示可以
@@ -1442,12 +1504,13 @@ func _extend_calendar() -> void:
 		var r := _rng(start, 50)
 		# 每四周左右一次活动，日期和影响由种子决定
 		var d := start + r.randi_range(3, 22)
+		var shows: Array = CITIES[s.city].shows
 		var kinds := [
-			{"name": "行业展会", "seg": "business", "mult": 1.8, "len": 3},
-			{"name": "音乐节", "seg": "family", "mult": 1.7, "len": 2},
-			{"name": "城市马拉松", "seg": "family", "mult": 1.6, "len": 2},
-			{"name": "医学年会", "seg": "business", "mult": 1.7, "len": 3},
-			{"name": "暴雨预警", "seg": "all", "mult": 0.55, "len": 3},
+			{"name": shows[0], "seg": "business", "mult": 1.8, "len": 3},
+			{"name": shows[1], "seg": "family", "mult": 1.7, "len": 2},
+			{"name": shows[2], "seg": "family", "mult": 1.6, "len": 2},
+			{"name": shows[3], "seg": "business", "mult": 1.7, "len": 3},
+			{"name": "台风" if month_of(d) in CITIES[s.city].storm else "暴雨预警", "seg": "all", "mult": 0.55, "len": 3},
 			{"name": "地铁检修停运", "seg": "all", "mult": 0.7, "len": 4},
 		]
 		var k: Dictionary = kinds[r.randi() % kinds.size()]
@@ -1531,15 +1594,16 @@ static func month_of(day: int) -> int:
 
 
 ## 每个月中旬是表里的数，月与月之间平滑过渡
-static func season_of(day: int, seg: String) -> float:
+static func season_of(day: int, seg: String, city := "hz") -> float:
+	var table: Array = CITIES[city].season[seg]
 	var at := day % 364 * 12 / 364.0 - 0.5
 	var i := int(floor(at))
-	return lerpf(SEASON[seg][posmod(i, 12)], SEASON[seg][posmod(i + 1, 12)], at - i)
+	return lerpf(table[posmod(i, 12)], table[posmod(i + 1, 12)], at - i)
 
 
 func demand_mean(day: int, seg: String) -> float:
-	var season := season_of(day, seg)
-	var m: float = BASE_DEMAND[seg] * DOW[seg][day % 7] * season * climate(day)
+	var season := season_of(day, seg, s.city)
+	var m: float = BASE_DEMAND[seg] * float(CITIES[s.city].demand) * DOW[seg][day % 7] * season * climate(day)
 	m *= 1.0 + (0.24 if seg == "business" else 0.15) * econ(day)
 	for e in events_on(day):
 		if e.seg == seg or e.seg == "all":
@@ -1574,7 +1638,7 @@ func outlook(lot: Dictionary, style := "") -> Dictionary:
 			var guests := 0.0
 			for seg in SEGMENTS:
 				var pull := big(lot) * exp(_utility(h, seg, price, false))
-				guests += BASE_DEMAND[seg] * DOW[seg][day % 7] * season_of(day, seg) * wide * pull / (pull + exp(OUTSIDE) * wide + others) * (1.0 - NO_SHOW[seg])
+				guests += BASE_DEMAND[seg] * float(town(lot).demand) * DOW[seg][day % 7] * season_of(day, seg, city_id(lot)) * wide * pull / (pull + exp(OUTSIDE) * wide + others) * (1.0 - NO_SHOW[seg])
 			var full := guests / float(h.rooms)
 			occ += full / pow(1.0 + pow(full, 3.0), 1.0 / 3.0) / days.size()  # 天天有波动，快满时拒掉一些客人
 		var nights := occ * int(h.rooms) * 7.0
@@ -1618,22 +1682,22 @@ static func lot_rank(lot: Dictionary) -> String:
 static func lot_pull(h: Dictionary, seg: String) -> float:
 	var lot: Dictionary = LOTS[h.lot]
 	if lot.has("plain") and not cheap(h):
-		return maxf(float(lot.plain[seg]), good_place(seg)) if famous_place(h) else float(lot.plain[seg])
+		return maxf(float(lot.plain[seg]), good_place(h, seg)) if famous_place(h) else float(lot.plain[seg])
 	return place_of(h, seg)
 
 
 ## 这家店的地段条件：level 能卖多贵，cap 房价上限，business 和 family 客源。
 ## 网红店的客人专门冲着酒店来，“差”和“普通”地段至少按“好”地段的平均水平算；过气就变回原样
 static func place_of(h: Dictionary, key: String) -> float:
-	return maxf(float(LOTS[h.lot][key]), good_place(key)) if famous_place(h) else float(LOTS[h.lot][key])
+	return maxf(float(LOTS[h.lot][key]), good_place(h, key)) if famous_place(h) else float(LOTS[h.lot][key])
 
 
 static func famous_place(h: Dictionary) -> bool:
 	return h.viral and lot_rank(LOTS[h.lot]) in ["差", "普通"]
 
 
-static func good_place(key: String) -> float:
-	var good := LOTS.filter(func(lot): return lot_rank(lot) == "好")
+static func good_place(h: Dictionary, key: String) -> float:
+	var good := city_lots(city_id(h)).filter(func(lot): return lot_rank(lot) == "好")
 	return good.reduce(func(sum, lot): return sum + float(lot[key]), 0.0) / good.size()
 
 
@@ -1641,7 +1705,7 @@ func _utility(h: Dictionary, seg: String, price: float, hot: bool) -> float:
 	var u: float = lot_pull(h, seg)
 	u += RATING_WEIGHT[seg] * rating_gap(h) * 1.6
 	# 客人拿房价和同档次的店比，不会拿高档店和经济型比
-	var level := class_price(h)
+	var level := class_price(h) * float(town(h).price) / PRICE_BASE
 	u -= (price / level - 255.0) / PRICE_SCALE[seg]
 	u += (float(h.cond) - 70.0) / 100.0
 	# 地段的房价上限：再高就几乎没人来，和房间好坏无关。有活动时上限会高一些
@@ -2320,7 +2384,7 @@ func candidates() -> Array:
 		var r := _rng(week, 760 + k)
 		var a := snappedf(r.randf_range(0.2, 1.0), 0.2)
 		var b := snappedf(r.randf_range(0.2, 1.0), 0.2)
-		var who := {"name": MGR_NAMES[k], "price": a, "care": b, "wage": int(snappedf(5900 + (a + b) * 1800 + r.randf_range(-300, 300), 100))}
+		var who := {"name": MGR_NAMES[k], "price": a, "care": b, "wage": int(snappedf(int(CITIES[s.city].mgr) + (a + b) * 1800 + r.randf_range(-300, 300), 100))}
 		for x in MGR_TRAITS:
 			who[x] = _trait(r.randf())
 		out.append(who)
@@ -2679,13 +2743,18 @@ static func reno_days(style := "") -> int:
 	return RENO_DAYS if style == "" else int(TIERS[STYLES[style].tier].days)
 
 
+## 每平方米的装修造价，跟着城市走
+static func unit_cost(where: Dictionary, style: String) -> int:
+	return int(round(float(TIERS[STYLES[style].tier].unit) * float(town(where).fit)))
+
+
 ## 普通翻修只算客房；换风格还要重做大堂和公共区域
 func renovation_cost(h: Dictionary, style := "") -> int:
-	return RENO_ROOM_COST * int(h.rooms) if style == "" else rooms_cost(h, style) + lobby_cost(h, style)
+	return int(RENO_ROOM_COST * float(town(h).fit)) * int(h.rooms) if style == "" else rooms_cost(h, style) + lobby_cost(h, style)
 
 
 static func rooms_cost(h: Dictionary, style: String) -> int:
-	return int(TIERS[STYLES[style].tier].unit) * int(TIERS[STYLES[style].tier].area) * int(h.rooms)
+	return unit_cost(h, style) * int(TIERS[STYLES[style].tier].area) * int(h.rooms)
 
 
 ## 大堂和公共区域的面积（平方米）
@@ -2694,7 +2763,7 @@ static func lobby_area(h: Dictionary, style: String) -> float:
 
 
 static func lobby_cost(h: Dictionary, style: String) -> int:
-	return int(snappedf(lobby_area(h, style) * int(TIERS[STYLES[style].tier].unit), 100.0))
+	return int(snappedf(lobby_area(h, style) * unit_cost(h, style), 100.0))
 
 
 ## 为什么这栋楼不能装成这种风格；空字符串表示可以
@@ -2768,7 +2837,7 @@ static func fac_area(h: Dictionary, k: String, level: String) -> int:
 
 static func fac_cost(h: Dictionary, k: String, level: String) -> int:
 	var x: Dictionary = FACS[k][level]
-	return int(x.kit) + fac_area(h, k, level) * int(x.get("rate", FIT_RATE[level]))
+	return int(x.kit) + int(fac_area(h, k, level) * int(x.get("rate", FIT_RATE[level])) * float(town(h).fit))
 
 
 ## 一种设施每周的固定开销：人工、水电、维护，加上场地租金。露天泳池不开的月份只付场地租金
@@ -4406,7 +4475,7 @@ func _maybe_corp(day: int) -> void:
 	var weeks: int = [13, 26][r.randi() % 2]
 	_push_event({
 		"kind": "corp", "day": day, "t": 14.0 / 24.0, "hotel": int(h.id), "rooms": rooms, "price": price, "weeks": weeks,
-		"who": CORP_NAMES[r.randi() % CORP_NAMES.size()], "title": _tag(h) + "有公司想签协议价",
+		"who": CITIES[s.city].corps[r.randi() % CITIES[s.city].corps.size()], "title": _tag(h) + "有公司想签协议价",
 		"text": "周一到周四每晚包 %d 间，每间 ¥%d（你的平日价 ¥%d），签 %d 周。不抽佣金，30 天后付款。" % [rooms, price, h.policy.weekday, weeks],
 		"options": ["签下", "要求每间加 ¥20（可能谈崩）", "不签"],
 	})
@@ -4440,7 +4509,7 @@ func _maybe_managed(day: int) -> void:
 		count += 1 if h.managed else 0
 	if count >= MANAGED_MAX or stars < 3.4 or r.randf() > 0.04 + 0.03 * mine().size() + maxf(0.0, stars - 4.0) * 0.2:
 		return
-	var free: Array = LOTS.filter(func(l): return lot_user(int(l.id)).is_empty() and not l.get("bare", false))
+	var free: Array = city_lots(s.city).filter(func(l): return lot_user(int(l.id)).is_empty() and not l.get("bare", false))
 	if free.is_empty():
 		return
 	var lot: Dictionary = free[r.randi() % free.size()]

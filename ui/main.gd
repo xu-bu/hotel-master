@@ -458,13 +458,15 @@ func show_city() -> void:
 	if expanding:
 		mode = "city"
 	var h := _row(screen)
+	var city: String = Sim.city_id(Sim.LOTS[picked])
 	var map := MapView.new()
+	map.city = city
 	map.size_flags_horizontal = SIZE_EXPAND_FILL
 	map.size_flags_vertical = SIZE_EXPAND_FILL
 	map.size_flags_stretch_ratio = 1.7
 	map.clip_contents = true
 	h.add_child(map)
-	for lot in Sim.LOTS:
+	for lot in Sim.city_lots(city):
 		var n: int = sim.mine().filter(func(o): return int(o.lot) == int(lot.id)).size() if expanding else 0
 		var line: String = "你有 %d 家" % n if n > 0 else ("空楼 " if sim.takeover_blocker(lot.id) != "" else "") + "¥%s/月" % Sim.money(lot.rent)
 		var b := _button(map, "%s\n%s" % [lot.area, line], func():
@@ -496,7 +498,12 @@ func show_city() -> void:
 	var panel := v
 	v = _scroll_col(panel)  # 内容长，剩余现金和按钮固定在下面
 	var need := Sim.min_cleaners(lot)
-	_label(v, "再租一栋楼，开第 %d 家店" % (sim.mine().size() + 1) if expanding else "在杭州选一栋楼租下来", 18, C.MUTED)
+	if not expanding:  # 第一家店开在哪座城市，整局就在哪座城市
+		var ids: Array = Sim.CITIES.keys()
+		_choices(v, ids.map(func(k): return Sim.CITIES[k].name), ids.find(city), func(i: int):
+			_pick_lot(Sim.city_lots(ids[i])[0].id)
+			show_city())
+	_label(v, "再租一栋楼，开第 %d 家店" % (sim.mine().size() + 1) if expanding else "在%s选一栋楼租下来，以后的分店也开在这里" % Sim.CITIES[city].name, 18, C.MUTED)
 	_label(v, "%s · %s" % [lot.area, "空楼" if bare else lot.name], 28, C.TEXT, true)
 	if Photos.has(Photos.look_of_lot(lot)):
 		_photo_button(v, Photos.look_of_lot(lot), "%s · %s" % [lot.area, lot.name], lot.name)
@@ -516,11 +523,11 @@ func show_city() -> void:
 		_pair(v, "房间状态", "%d / 100" % lot.cond)
 		_pair(v, "旧评价", "停业过，近 90 天没有评价" if lot.get("closed", false) else "%d 条，平均 %.1f 分" % [sim.old_reviews(lot).size(), sim.old_review_avg(lot)])
 		_scout_row(v, lot)
-		_pair(v, "合理房价", "¥%d 左右" % int(Sim.fair_price_of(lot.level, lot.cond)))
+		_pair(v, "合理房价", "¥%d 左右" % int(Sim.fair_price_of(lot, lot.level, lot.cond)))
 	_pair(v, "标准员工", "前台 %d 人，客房 %d 人%s" % [Sim.need_staff("desk", lot), Sim.need_staff("cleaners", lot), "，维修 %d 人" % Sim.need_staff("tech", lot) if Sim.need_staff("tech", lot) > 0 else ""])
 	_label(v, "装自助入住机（¥%s）的话，前台 1 人就够。" % Sim.money(Sim.KIOSK_COST) if Sim.full_desk({"rooms": lot.rooms, "kiosk": true}) == 1 else "装自助入住机（¥%s）可以少雇 2 名前台。" % Sim.money(Sim.KIOSK_COST), 16, C.MUTED, false, true)
 	v.add_child(HSeparator.new())
-	_pair(v, "公司现金" if expanding else "启动资金", _yuan(sim.live_cash({}) if expanding else float(Sim.START_CASH)))
+	_pair(v, "公司现金" if expanding else "启动资金", _yuan(sim.live_cash({}) if expanding else float(Sim.town(lot).cash)))
 	_pair(v, "押金（2 个月）", _yuan(-sim.deposit(lot)))
 	_pair(v, "第一个月租金", _yuan(-sim.first_rent(lot)) if sim.first_rent(lot) > 0 else ("装修免租 4 个月" if bare else "大楼免一个月"))
 	if bare:
@@ -710,7 +717,7 @@ func _build_panel(v: Node, lot: Dictionary) -> void:
 		_pair(body, "押金和开业费", _yuan(-sim.deposit(lot) - sim.opening_cost(lot, build)))
 		_label(body, "开业费是" + OPENING_NOTE, 15, C.MUTED, false, true)
 		_pair(body, "工期", "%d 周，前 4 个月免租" % int(ceil(Sim.TIERS[tier].days / 7.0)))
-		_pair(body, "装好后合理房价", "¥%d 左右" % int(Sim.fair_price_of(lot.level, Sim.TIERS[tier].cond) * float(Sim.TIERS[tier].price)))
+		_pair(body, "装好后合理房价", "¥%d 左右" % int(Sim.fair_price_of(lot, lot.level, Sim.TIERS[tier].cond) * Sim.tier_price(lot, tier)))
 		_label(body, "装修期间就能先招人。他们开业当天到岗，那天才开始发工资。", 17, C.MUTED, false, true)
 	if bare and build.style != "":
 		_pair(v, "签约后剩余现金", _yuan(left), C.AMBER if left >= 0 else C.RED, true)
@@ -836,7 +843,7 @@ func _crew_panel(panel: Node, lot: Dictionary) -> void:
 	for role in ["desk", "cleaners", "tech"]:
 		var n := int(crew[role])
 		var full := n >= int(Sim.STAFF_MAX[role])
-		_step_row(v, Sim.ROLE_NAME[role], "%s。每人每月 ¥%s" % ["最多 %d 人" % n if full else job[role], Sim.money(Sim.WAGE_MONTH[role])], "%d 人" % n, n > 0, not full and left >= Sim.HIRE_COST,
+		_step_row(v, Sim.ROLE_NAME[role], "%s。每人每月 ¥%s" % ["最多 %d 人" % n if full else job[role], Sim.money(Sim.town(lot).wage[role])], "%d 人" % n, n > 0, not full and left >= Sim.HIRE_COST,
 			func():
 				crew[role] = n - 1
 				show_city(),
@@ -846,7 +853,7 @@ func _crew_panel(panel: Node, lot: Dictionary) -> void:
 	if expanding:
 		_crew_manager(v, left)
 	v.add_child(HSeparator.new())
-	var wages: int = Sim.wages_month(crew.desk, crew.cleaners, crew.tech) + int(crew.get("mgr", {}).get("wage", 0))
+	var wages: int = Sim.wages_month(lot, crew.desk, crew.cleaners, crew.tech) + int(crew.get("mgr", {}).get("wage", 0))
 	_pair(v, "每月工资（含社保）", _yuan(wages))
 	_pair(v, "每月租金", _yuan(lot.rent))
 	_pair(v, "招聘费（每人 ¥%s）" % Sim.money(Sim.HIRE_COST), _yuan(-Sim.HIRE_COST * Sim._people(crew)))
@@ -2006,7 +2013,7 @@ func _show_styles() -> void:
 		style_tier = tiers[i]
 		_show_styles())
 	_label(v, "%s。工期 %d 周。" % [tier.has, int(ceil(tier.days / 7.0))], 20, C.TEXT, false, true)
-	var fair: float = Sim.fair_price_of(Sim.place_of(h, "level"), float(tier.cond)) * float(tier.price)
+	var fair: float = Sim.fair_price_of(h, Sim.place_of(h, "level"), float(tier.cond)) * Sim.tier_price(h, style_tier)
 	_label(v, "装好后合理房价约 ¥%d（现在 ¥%d）。每间夜的服务和用品%s ¥%d。" % [int(fair), int(sim.fair_price(h)), "省" if tier.supply < 0 else "多花", absi(tier.supply)], 18, C.AMBER, false, true)
 	var keys: Array = Sim.STYLES.keys().filter(func(k): return int(Sim.STYLES[k].tier) == style_tier)
 	var cost: int = sim.renovation_cost(h, keys[0])

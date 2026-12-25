@@ -28,7 +28,7 @@ func _init() -> void:
 				sim.new_game(g + 1)
 				var build := {"style": style, "sign": "测试"} if style != "" else {}
 				var crew := Sim.least_crew(lot, not "三班" in a)
-				spent = Sim.START_CASH - sim.cash_after_signing(Sim.site(lot.id, style != ""), crew, build)
+				spent = int(Sim.town(lot).cash) - sim.cash_after_signing(Sim.site(lot.id, style != ""), crew, build)
 				sim.choose_lot(lot.id, crew, build)
 				sim.s.co.cash = 5000000
 				var total := 0.0
@@ -50,5 +50,5 @@ func _init() -> void:
 				op += total
 				weeks += n
 				worst = minf(worst, total / maxi(1, n))
-			print("%s %-8s %2d 间 开店要 ¥%8s 每周赚 ¥%7s（最差一局 ¥%s，不扣翻修 ¥%s） 入住 %d%%%s" % [lot.area, style if style != "" else "接手 " + lot.get("style", "破旧"), lot.rooms, Sim.money(spent), Sim.money(op / maxi(1, weeks)), Sim.money(worst), Sim.money(plain / maxi(1, weeks)), int(occ / maxi(1, weeks) * 100), "" if dead == 0 else "  中途结束 %d 局" % dead])
+			print("%s（%s地段） %-8s %2d 间 开店要 ¥%8s 每周赚 ¥%7s（最差一局 ¥%s，不扣翻修 ¥%s） 入住 %d%%%s" % [lot.area, Sim.lot_rank(lot), style if style != "" else "接手 " + lot.get("style", "破旧"), lot.rooms, Sim.money(spent), Sim.money(op / maxi(1, weeks)), Sim.money(worst), Sim.money(plain / maxi(1, weeks)), int(occ / maxi(1, weeks) * 100), "" if dead == 0 else "  中途结束 %d 局" % dead])
 	quit()
