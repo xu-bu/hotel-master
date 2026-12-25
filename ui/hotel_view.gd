@@ -82,6 +82,8 @@ func notice() -> String:
 		return "暂停营业" if int(h.bond_day) >= 0 else "即将开业"  # 从来没开过业
 	if int(h.reno) > 0:
 		return "装修中，照常营业"
+	if not h.build.is_empty() and h.build.stage == "lease":
+		return "扩建中，照常营业"
 	if not h.build.is_empty() and h.build.stage != "permit":
 		return "加盖施工中"
 	return ""

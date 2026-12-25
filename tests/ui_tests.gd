@@ -59,6 +59,9 @@ func _run() -> void:
 			await _test_rooms()
 			await _test_photos()
 			await _test_cities()
+			await _test_scroll()
+			await _test_rules_order()
+			await _test_lease_more()
 			await _test_styles()
 			await _test_two_kinds()
 	await _test_mood_and_stars()
@@ -796,6 +799,71 @@ func _test_facilities() -> void:
 
 func _kind() -> String:
 	return ui.gallery.pages[ui.gallery.index].kind
+
+
+## 管理界面两边的列表：手指按在哪里（字、图、卡片、按钮）都能滑，滑动时不会误点按钮
+func _test_scroll() -> void:
+	for state in ["营业 14 周", "三家店，看有店长的"]:
+		for i in ui.TABS.size():
+			await open(state, "酒店")
+			ui.show_manage(i)
+			await f.wait()
+			var lists: Array = ui.screen.find_children("*", "ScrollContainer", true, false).filter(func(x): return x.vertical_scroll_mode != ScrollContainer.SCROLL_MODE_DISABLED)
+			for k in lists.size():
+				var list: ScrollContainer = lists[k]
+				var room: float = list.get_v_scroll_bar().max_value - list.size.y
+				if room < 30.0:  # 内容不够长，不用滑
+					continue
+				var where := "%s，%s，%s" % [state, ui.TABS[i], "左边" if k == 0 else "右边"]
+				var box := list.get_global_rect()
+				var before: String = f.look()
+				var stuck := 0
+				var tried := 0
+				for from in [0, int(room)]:
+					for x in [0.3, 0.85]:
+						for y in range(12, int(box.size.y) - 12, 34):
+							list.scroll_vertical = from
+							await f.wait(1)
+							var at := box.position + Vector2(box.size.x * x, y)
+							var by := Vector2(0, -60 if from == 0 else 60)
+							f._touch(at, true)
+							for n in 3:
+								f._drag(at + by * (n + 1) / 3.0, by / 3.0)
+							await f.wait(1)
+							tried += 1
+							stuck += 1 if list.scroll_vertical == from else 0
+							f._touch(at + by, false)
+							await f.wait(1)
+				check(stuck == 0, "%s：从 %d 个位置开始滑，%d 个滑不动" % [where, tried, stuck])
+				check(is_instance_valid(list) and ui.overlay == null and f.look() == before, "%s：滑动没有误点按钮" % where)
+
+
+## “经营”右边：预测在最上面，店长在最下面；标题页有版本号
+func _test_rules_order() -> void:
+	for state in ["营业 14 周", "三家店，看有店长的"]:
+		await open(state, "酒店")
+		ui.show_manage(0)
+		await f.wait()
+		var heads: Array = ui.event_slot.find_children("*", "Label", true, false).map(func(l): return l.text)
+		check(heads[0] == "未来 7 天入住预测" and heads.find("店长") > heads.find("城市活动") and heads.find("城市活动") > heads.find("照现在这样经营"), "%s：预测在最上面，店长在最下面" % state)
+	ui.show_title()
+	await f.wait()
+	check("版本 %s" % ProjectSettings.get_setting("application/config/version") in f.look(), "标题页显示版本号")
+
+
+## 设施页：在租来的楼里多租房间，不用买楼
+func _test_lease_more() -> void:
+	await open("营业 14 周", "设施")
+	var h: Dictionary = ui.sim.player()
+	ui.sim.s.co.cash = 500000
+	ui.show_manage(ui.tab)
+	await f.wait()
+	var x: Dictionary = ui.sim.next_lease()
+	check("多租第 1 层剩下的部分（多 %d 间房）" % x.rooms in f.look() and "加盖" not in f.look() and "不用买楼" in f.look(), "租来的楼显示多租，不显示加盖")
+	await tap_text("租下来（")
+	check("搬走时退" in f.look() and "至少要前台" in f.look(), "确认前写明押金、租金和要多少人")
+	await tap_text("签约")
+	check(h.build.get("stage", "") == "lease" and int(ui.sim.s.co.cash) == 500000 - int(x.cost) and "第 1 层剩下的部分：装修" in f.look(), "签约后开始装修，显示进度")
 
 
 ## 换城市：地图、地段、钱都跟着变；标签不互相挡，也不出地图

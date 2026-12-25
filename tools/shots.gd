@@ -185,6 +185,12 @@ func _run() -> void:
 	expect(ui.sim.s.assets.size() == 1, "应该买到了铺面")
 	await press("挂牌卖")
 	await shot("23_assets")
+	# 在租来的楼里多租房间
+	ui.show_manage(ui.TABS.find("设施"))
+	await shot("23d_lease")
+	await press("租下来")
+	await shot("23e_lease_confirm")
+	await press("取消")
 	# 买楼、翻修、加盖
 	ui.sim.s.co.cash += 2000000
 	for i in 13:

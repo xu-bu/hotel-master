@@ -204,7 +204,7 @@ func _init() -> void:
 
 	# 贷款、买楼、加盖、电梯
 	var g = start(21, 4, 2, 1)
-	check(g.credit_line() == 0 and not g.start_floor() and not g.start_lift(), "刚开业借不到钱，租来的楼不能加盖或装电梯")
+	check(g.credit_line() == 0 and not g.start_floor(), "刚开业借不到钱，租来的楼不能加盖")
 	run(g, 14)
 	g.s.co.cash = 3000000
 	for i in 13:

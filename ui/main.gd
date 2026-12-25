@@ -70,6 +70,7 @@ var check_updates := not OS.has_feature("editor")  # 开发时不查
 
 
 func _ready() -> void:
+	get_tree().node_added.connect(_let_drag)
 	_make_theme()
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -88,6 +89,19 @@ func _ready() -> void:
 		check_update()
 	else:
 		show_title()
+
+
+## 列表里的按钮、卡片、图默认会吃掉触摸，手指按在上面就滑不动列表。让它们把触摸也传给列表；
+## 开始滑动后按钮会自己取消按下，不会误点
+func _let_drag(n: Node) -> void:
+	if not n is Control or n.mouse_filter != MOUSE_FILTER_STOP or n is ScrollContainer or n is ScrollBar or n.get_window() != get_window():
+		return
+	var p := n.get_parent()
+	while p is Control:
+		if p is ScrollContainer:
+			n.mouse_filter = MOUSE_FILTER_PASS
+			return
+		p = p.get_parent()
 
 
 func check_update() -> void:
@@ -371,6 +385,7 @@ func show_title() -> void:
 	var left := _col(h, true)
 	_gap(left)
 	_label(left, "Hotel Master", 64, C.AMBER, true)
+	_label(left, "版本 %s" % ProjectSettings.get_setting("application/config/version"), 18, C.MUTED)  # 发布时由 GitHub Actions 写入
 	_label(left, "租一栋小楼，在真实的规则下活下来。", 24, C.TEXT)
 	_label(left, "时间只在酒店画面里走。打开别的界面，酒店就停下来等你。", 20, C.MUTED)
 	var space := Control.new()
@@ -1725,10 +1740,9 @@ func _tab_rules(v: Node, w: Node) -> void:
 			sim.buy_kiosk()
 			_did())
 		kb.disabled = sim.has_job("kiosk") or sim.live_cash() < Sim.KIOSK_COST
-	_rate_part(w, h)
 	_mood_part(v, h)
-	_manager_part(w, h)
 
+	# 右边：预测最常看，放最上面；店长不常动，放最下面
 	var was_open: bool = h.open
 	h.open = true
 	var rows: Array = []
@@ -1745,6 +1759,7 @@ func _tab_rules(v: Node, w: Node) -> void:
 	chart.rows = rows
 	w.add_child(chart)
 	_label(w, "黄色会自动涨价，红色会自动降价，入住率按调价后的房价算。竖线是误差范围，碰到顶就可能订满。", 16, C.MUTED, false, true)
+	_rate_part(w, h)
 	_label(w, "城市活动", 20, C.AMBER, true)
 	var ev: Array = sim.upcoming_events(28)
 	if ev.is_empty():
@@ -1753,6 +1768,7 @@ func _tab_rules(v: Node, w: Node) -> void:
 		var wait := int(e.start) - int(sim.s.day) + 1
 		var who: String = "所有客人" if e.seg == "all" else Sim.SEG_NAME[e.seg]
 		_pair(w, "%s（%s%s）" % [e.name, who, "变多" if e.mult > 1.0 else "变少"], "%d 天后，%s" % [wait, Sim.WEEKDAY[int(e.start) % 7]] if wait > 0 else "正在进行", C.GREEN if e.mult > 1.0 else C.RED)
+	_manager_part(w, h)
 
 
 ## 照现在这样经营，每月大概赚还是亏
@@ -1969,12 +1985,12 @@ func _tab_facility(v: Node, w: Node) -> void:
 	_boiler_part(v, h, cash)
 	if Photos.has(Photos.look_of(h)):
 		_photo_button(w, Photos.look_of(h), "%s · %s" % [Sim.LOTS[h.lot].area, h.sign], h.sign, h)
+	_building_part(w, h, cash)
 	if not h.managed:
+		w.add_child(HSeparator.new())
 		_fac_part(w, h)
 		w.add_child(HSeparator.new())
 		_gear_part(w, h)
-		w.add_child(HSeparator.new())
-	_building_part(w, h, cash)
 
 
 func _renovation_part(v: Node, h: Dictionary, cash: float) -> void:
@@ -2243,18 +2259,59 @@ func _show_rooms() -> void:
 
 
 func _building_part(w: Node, h: Dictionary, cash: float) -> void:
-	_label(w, "楼", 20, C.AMBER, true)
+	_label(w, "楼和扩建", 20, C.AMBER, true)
 	var lot: Dictionary = Sim.LOTS[h.lot]
 	_pair(w, "产权", "业主的" if h.managed else ("自己的" if h.owned else "租的，每月 %s%s" % [_yuan(h.rent), "，已预付 %d 个月" % h.prepaid if int(h.prepaid) > 0 else ""]))
 	_pair(w, "建筑风格", lot.look)
 	_pair(w, "现在", "%d 层，%d 间房%s" % [h.floors, h.rooms, "，有电梯" if h.lift else "，没有电梯"])
-	_pair(w, "城市规划限高", "%d 层" % lot.max_floors)
-	_pair(w, "地基能承受", "%d 层" % h.foundation)
+	if h.owned:
+		_pair(w, "城市规划限高", "%d 层" % lot.max_floors)
+		_pair(w, "地基能承受", "%d 层" % h.foundation)
+	elif not h.managed:
+		_pair(w, "最多能租到", "第 %d 层" % lot.max_floors)
 	for j in sim.progress_list():
 		_pair(w, j.name, "还剩 %d 天" % int(ceil(float(j.left) - 0.01)) if j.left > 0 else "等待中", C.AMBER)
 	if h.managed:
 		return
 	w.add_child(HSeparator.new())
+	if h.owned:
+		_floor_part(w, h, cash)
+	else:
+		_lease_part(w, h)
+	var lw: String = sim.lift_blocker()
+	var lb := _button(w, "装电梯（%s，三周）" % _yuan(Sim.LIFT_COST), func():
+		_confirm("装电梯？", "花费 %s。每层要占掉一间房。以后每月约 ¥%s 维保和电费，电梯会老化，也会坏。%s" % [_yuan(Sim.LIFT_COST), Sim.money(Sim.per_month(Sim.LIFT_WEEK)), "" if h.owned else "\n这是租来的楼，搬走时电梯带不走，也不退钱。"], "开始安装", func():
+			sim.start_lift()
+			_did()))
+	lb.disabled = lw != "" or cash < Sim.LIFT_COST
+	_label(w, lw if lw != "" else "3 层以上没有电梯，家庭客会不满，楼越高越严重。", 16, C.MUTED, false, true)
+
+
+## 在租来的楼里多租房间：先同一层，再往上
+func _lease_part(w: Node, h: Dictionary) -> void:
+	var x: Dictionary = sim.next_lease(h)
+	var why: String = sim.lease_blocker(h)
+	if x.is_empty() or not h.build.is_empty():
+		_label(w, why, 16, C.MUTED, false, true)
+		return
+	_label(w, "多租%s（多 %d 间房）" % [Sim.lease_place(x), x.rooms], 18, C.TEXT, true)
+	_pair(w, "月租", "%s → %s" % [_yuan(h.rent), _yuan(int(h.rent) + int(x.rent))])
+	_pair(w, "押金（两个月，搬走时退）", _yuan(x.deposit))
+	_pair(w, "装修（和现在同一档）" if int(h.grade) > 0 else "装修（按廉价档的造价）", _yuan(x.fit))
+	_pair(w, "床单毛巾", _yuan(x.linen))
+	_pair(w, "工期", "%d 天，前 %d 天免租" % [x.days, x.free] if x.free < x.days else "%d 天，装修期间免租" % x.days)
+	var go := _button(w, "租下来（%s）" % _yuan(x.cost), func():
+		var after := h.duplicate()
+		after.rooms = int(h.rooms) + int(x.rooms)
+		_confirm("多租%s？" % Sim.lease_place(x), "现在付 %s，其中押金 %s 搬走时退。装修 %d 天，原来的房间照常营业。以后每月多付 %s 租金。\n%s%s" % [_yuan(x.cost), _yuan(x.deposit), x.days, _yuan(x.rent), Sim.staff_for(after), "人不够，装好了也不能开放。" if not Sim.has_min_staff(after) else ""], "签约", func():
+			sim.lease_more()
+			_did()))
+	go.disabled = why != ""
+	_label(w, why if why != "" else ("每层都租满了，现在可以往上租。" if x.up else "先租同一层，每层都租满了再往上租。") + "不用买楼。", 16, C.MUTED, false, true)
+
+
+## 自己的楼：加盖一层
+func _floor_part(w: Node, h: Dictionary, cash: float) -> void:
 	var why: String = sim.floor_blocker()
 	var fc: int = sim.floor_cost(h)
 	var fb := _button(w, "加盖第 %d 层（%s）" % [int(h.floors) + 1, _yuan(fc)], func():
@@ -2266,13 +2323,6 @@ func _building_part(w: Node, h: Dictionary, cash: float) -> void:
 			_did()))
 	fb.disabled = why != "" or cash < fc
 	_label(w, why if why != "" else "多 %d 间房。房间多了要招更多人。" % Sim.per_floor(h), 16, C.MUTED, false, true)
-	var lw: String = sim.lift_blocker()
-	var lb := _button(w, "装电梯（%s，三周）" % _yuan(Sim.LIFT_COST), func():
-		_confirm("装电梯？", "花费 %s。每层要占掉一间房。以后每月约 ¥%s 维保和电费，电梯会老化，也会坏。" % [_yuan(Sim.LIFT_COST), Sim.money(Sim.per_month(Sim.LIFT_WEEK))], "开始安装", func():
-			sim.start_lift()
-			_did()))
-	lb.disabled = lw != "" or cash < Sim.LIFT_COST
-	_label(w, lw if lw != "" else "3 层以上没有电梯，家庭客会不满，楼越高越严重。", 16, C.MUTED, false, true)
 
 
 func _tab_reviews(v: Node, w: Node) -> void:
@@ -2284,7 +2334,6 @@ func _tab_reviews(v: Node, w: Node) -> void:
 	for q in h.quotes:
 		var p := PanelContainer.new()
 		p.add_theme_stylebox_override("panel", _box(C.RAISED, 8, 12))
-		p.mouse_filter = MOUSE_FILTER_PASS  # 手指按在评价上也能滑动列表
 		v.add_child(p)
 		var c := _col(p)
 		c.add_theme_constant_override("separation", 2)
@@ -2419,7 +2468,7 @@ func _profit_table(v: Node, w: Dictionary) -> void:
 	var p: float = sim.week_profit(w)
 	_pair(v, "利润", _yuan(p), C.GREEN if p >= 0 else C.RED, true)
 	if float(w.capex) >= 1.0:
-		_pair(v, "另外：加盖和电梯投资", _yuan(-float(w.capex)))
+		_pair(v, "另外：扩建和电梯投资", _yuan(-float(w.capex)))
 	if absf(w.deals) >= 1.0:
 		_pair(v, "另外：买卖资产和转让分店", _yuan(w.deals))
 
@@ -2482,7 +2531,7 @@ func _tab_bank(v: Node, w: Node) -> void:
 		var r2 := _row(w)
 		for months in Sim.BUY_TERMS:
 			var b := _button(r2, "买，贷 %d 年 %.1f%%" % [months / 12, sim.loan_rate(months, true) * 100.0], func():
-				_confirm("买下整栋楼？", "首付 %s，其余贷款 %d 年。以后不用交租，可以加盖和装电梯。" % [_yuan(sim.cash_to_buy(h)), months / 12], "买下", func():
+				_confirm("买下整栋楼？", "首付 %s，其余贷款 %d 年。以后不用交租，扩建改成加盖。" % [_yuan(sim.cash_to_buy(h)), months / 12], "买下", func():
 					sim.buy_building(months)
 					_did()))
 			b.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -2550,7 +2599,6 @@ func _tab_company(v: Node, w: Node) -> void:
 func _hotel_card(v: Node, h: Dictionary) -> void:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", _box(C.PANEL.darkened(0.3), 8, 12))
-	p.mouse_filter = MOUSE_FILTER_PASS
 	v.add_child(p)
 	var c := _col(p)
 	c.add_theme_constant_override("separation", 4)

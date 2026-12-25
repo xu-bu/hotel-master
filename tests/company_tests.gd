@@ -69,7 +69,7 @@ func crew(sim, lot: int, mgr := true) -> Dictionary:
 
 
 func _init() -> void:
-	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here, _no_room, _shut_now, _kiosk_wear], [_manager_tiers, _managers, _gear, _facilities, _managed, _mood, _wage_delay, _people, _bonds, _romance, _mood_why, _short_staff, _mood_tiers, _mgr_traits], [_cities, _renovation, _reopen, _kit, _stars, _fame, _lure, _random_player]]
+	var parts := [[_companies, _two_kinds, _landlords, _channels, _many_here, _no_room, _shut_now, _kiosk_wear, _lease_more], [_manager_tiers, _managers, _gear, _facilities, _managed, _mood, _wage_delay, _people, _bonds, _romance, _mood_why, _short_staff, _mood_tiers, _mgr_traits], [_cities, _renovation, _reopen, _kit, _stars, _fame, _lure, _random_player]]
 	var args := OS.get_cmdline_user_args()
 	for i in parts.size():
 		if args.is_empty() or int(args[0]) == i:
@@ -286,6 +286,94 @@ func _kiosk_wear() -> void:
 	check(not h.kiosk_broken and float(h.kiosk_wear) < 2.0, "装好后是新的")
 
 
+## 在租来的楼里多租房间：先同层，再往上，不用买楼
+func _lease_more() -> void:
+	print("— 多租房间")
+	var a = start(5, 1)  # 武林广场（一流地段，简装），10 间 2 层，没有电梯
+	var h: Dictionary = a.player()
+	h.policy.auto = false
+	a.s.co.cash = 0
+	check(not h.owned and a.lease_blocker().begins_with("现金还差") and not a.lease_more(), "没钱不能多租")
+	a.s.co.cash = 3000000
+	var x: Dictionary = a.next_lease()
+	check(not x.up and x.floor == 1 and x.rooms == 3 and x.rent == 6300 and x.deposit == 12600 and x.fit == 39600 and x.cost == 56700, "先租第 1 层剩下的 3 间：月租 +¥6,300，押金 ¥12,600，装修 ¥39,600，一共 ¥56,700")
+	var worth: float = a.net_worth()
+	var cash := int(a.s.co.cash)
+	check(a.lease_more() and int(a.s.co.cash) == cash - 56700 and h.deposit == 42000 + 12600 and is_equal_approx(a.net_worth(), worth - 44100.0), "付了钱，押金算在净资产里")
+	check(Sim.sellable(h) == 10 and h.rent == 21000 and not a.lease_more() and not a.start_lift() and not a.renovate() and a.buy_blocker(h) != "", "装修时原来的 10 间照常卖，免租，不能同时做别的工程")
+	check("第 1 层剩下的部分" in a.progress_list()[-1].name, "进度里能看到")
+	run(a, 5)
+	check(h.rooms == 13 and h.rent == 27300 and h.build.is_empty() and h.open, "四周后变成 13 间，月租 ¥27,300，一直在营业")
+	x = a.next_lease()
+	check(not x.up and x.floor == 2 and x.rent == 6300, "再租第 2 层剩下的，每间的租金一样")
+	h.policy.cleaners = 1
+	a._sync_team(h)
+	a.lease_more()
+	h.build.days = 1
+	h.build.free = 1
+	a._build_day(h, int(a.s.day))
+	check(h.rooms == 13 and h.build.short and h.open and h.rent == 33600 and "人手不够" in a.progress_list()[-1].name, "装好了但人手不够：不开放，酒店不停业，租金照付")
+	h.policy.cleaners = 2
+	a._build_day(h, int(a.s.day))
+	check(h.rooms == 16 and h.floors == 2 and h.build.is_empty(), "招够人后开放，16 间")
+	x = a.next_lease()
+	check(x.up and x.floor == 3 and x.rooms == 8 and x.rent == 16800, "每层都租满了，才能租第 3 层整层 8 间")
+	h.prepaid = 2
+	h.policy.cleaners = 4
+	h.policy.desk = 3
+	a.lease_more()
+	h.build.days = 1
+	h.build.free = 1
+	cash = int(a.s.co.cash)
+	worth = a.net_worth()
+	a._build_day(h, int(a.s.day))
+	check(h.rooms == 24 and h.floors == 3 and h.rent == 50400 and int(a.s.co.cash) == cash - 33600 and is_equal_approx(a.net_worth(), worth), "第 3 层开放，24 间；预付过的两个月补上差价，净资产不变")
+	check(a.lease_blocker().contains("先装电梯"), "第 4 层要先有电梯")
+	check(a.start_lift(), "租来的楼也能装电梯")
+	h.lift_days = 1
+	a._build_day(h, int(a.s.day))
+	x = a.next_lease()
+	check(h.lift and h.rooms == 21 and x.floor == 4 and x.rooms == 7 and x.rent == 16800, "电梯每层占一间，占掉的地方也要付租金")
+	for i in 2:
+		h.policy.cleaners = 6
+		a.lease_more()
+		h.build.days = 1
+		h.build.free = 1
+		a._build_day(h, int(a.s.day))
+	check(h.floors == 5 and h.rooms == 35 and a.next_lease().is_empty() and a.lease_blocker().contains("全部租下"), "租到第 5 层，35 间，没有能再租的了")
+	check(is_equal_approx(a.base_price(h), h.rent * 300.0), "买楼按现在租的全部面积算价：¥%d" % a.base_price(h))
+	h.owned = true
+	check(a.next_lease().is_empty() and a.floor_blocker().contains("限高"), "买下来以后改成加盖")
+	# 楼价和加盖
+	var b = start(6, 0)
+	var g: Dictionary = b.player()
+	g.owned = true
+	var before: float = b.building_value(g)
+	b._finish_floor(g)
+	check(g.rooms == 15 and g.added == 5 and b.building_value(g) > before, "自己加盖的房间算进楼价")
+	# 免租期最多四个月，装修更久也要开始付
+	var c = start(7, 11, 90000000)
+	c.player().style = "grand"
+	c.player().grade = 5
+	x = c.next_lease()
+	check(x.days == 240 and x.free == Sim.FREE_DAYS and x.rooms == 4, "顶奢装修 240 天，只免租 120 天")
+	for lot in Sim.LOTS:  # 每栋楼都能一路租到头，不会卡住
+		var m = start(8, int(lot.id), 90000000)
+		var mh: Dictionary = m.player()
+		mh.policy.cleaners = 30
+		mh.policy.desk = 12
+		mh.lift = true
+		var steps := 0
+		while not m.next_lease().is_empty() and steps < 30:
+			if not m.lease_more():
+				break
+			mh.build.days = 1
+			mh.build.free = 1
+			m._build_day(mh, int(m.s.day))
+			steps += 1
+		check(m.next_lease().is_empty() and mh.floors == lot.max_floors and steps == int(lot.max_floors), "%s（%s地段，%s）能一路租到第 %d 层，%d 间" % [lot.area, Sim.lot_rank(lot), Sim.TIERS[mh.grade].name, mh.floors, mh.rooms])
+
+
 ## 客人到店没房：写明是超售还是没打扫出来；预测的误差范围要能盖住大多数日子
 func _no_room() -> void:
 	print("— 到店没房")
@@ -308,7 +396,7 @@ func _no_room() -> void:
 		most[n] = full
 	check(most[0] == 10 and most[1] == 11, "10 间房，超售 0 间最多接 %d 个预订，超售 1 间最多接 %d 个" % [most[0], most[1]])
 	# [订了几间协议客（都会来）, 昨晚住过几间, 保洁人数, 超售算几位, 一共几位没房, 说明里要有, 不能有]
-	for x in [[11, 0, 2, 1, 1, "超售多接了 1 个预订", "没打扫出来"], [10, 10, 0, 0, 6, "有 6 间房没打扫出来：昨晚住过和没扫完的要打扫 10 间，0 名客房员工最多打扫 4 间，人手不够", "超售多接"], [11, 10, 0, 1, 7, "超售多接了 1 个预订，还有 6 间房没打扫出来", "都打扫好了"]]:
+	for x in [[11, 0, 2, 1, 1, "超售多接了 1 个预订", "没打扫出来"], [10, 10, 0, 0, 10, "有 10 间房没打扫出来：昨晚住过和没扫完的要打扫 10 间，0 名客房员工最多打扫 0 间，人手不够", "超售多接"], [11, 10, 0, 1, 11, "超售多接了 1 个预订，还有 10 间房没打扫出来", "都打扫好了"]]:
 		h.wk = a._blank_week()
 		h.dirty = x[1]
 		h.fatigue = 0.0
@@ -339,6 +427,30 @@ func _no_room() -> void:
 	a._hotel_day(h, int(a.s.day), 200, {"business": 0, "family": 0, "corp": 10}, a._rng(1, 1))
 	check("人手够，但干得慢：客房员工心情差（慢 25%）" in a.s.event.get("text", ""), "心情 10，打扫慢 25%%：%s" % a.s.event.get("text", ""))
 	check([60.0, 45.0, 30.0, 0.0].map(func(m): return snappedf(Sim.sad_slow([{"mood": m}]), 0.001)) == [0.0, 0.075, 0.15, 0.3] and Sim.sad_slow([]) == 0.0, "心情越差打扫越慢：60 不慢，45 慢 7.5%，30 慢 15%，0 慢 30%")
+	# 12 间房全住满，没有店长，2 名客房员工心情正常：14 点前都能扫完；老板不搭手，1 个人只能扫 8 间
+	for x in [[2, 0], [1, 4]]:
+		var small = start(5, 12)
+		var hh: Dictionary = small.player()
+		hh.policy.cleaners = x[0]
+		small._sync_team(hh)
+		set_mood(small, hh, 65.0)
+		hh.wk = small._blank_week()
+		hh.fatigue = 0.0
+		hh.dirty = 12
+		small._hotel_day(hh, int(small.s.day), 100, {"business": 0, "family": 0, "corp": 12}, small._rng(1, 1))
+		check(int(hh.wk.late) == x[1], "12 间房住满，%d 名客房员工，晚了 %d 间" % [x[0], hh.wk.late])
+	# 店长不会裁到扫不完
+	var boss = start(5, 12, 900000)
+	var bh: Dictionary = boss.player()
+	bh.mgr = {"name": "测试店长", "price": 0.2, "care": 0.2, "wage": 7000}
+	bh.fatigue = 0.0
+	check(int(bh.policy.cleaners) == 2, "12 间房带了 2 名客房员工")
+	boss._manager_week(bh, {"occ": 0.75})
+	check(int(bh.policy.cleaners) == 2, "员工不累，店长也不裁到扫不完")
+	bh.policy.cleaners = 4
+	boss._sync_team(bh)
+	boss._manager_week(bh, {"occ": 0.75})
+	check(int(bh.policy.cleaners) == 3, "多出来的人，店长还是会裁")
 	var hit := 0
 	var days := 0
 	for lot in [0, 4]:
@@ -991,8 +1103,7 @@ func _stars() -> void:
 	h.policy.auto = false
 	a.open_hotel()
 	check(a.star_blocker(h, 3).contains("满一年") and not a.apply_star(3), "没满一年不能申请")
-	for w in 53:
-		h.policy.cleaners = Sim.min_cleaners(h) + 2
+	for w in 53:  # 客房人数交给店长。每周硬加人，店长又会裁掉，来回换人心情会差
 		h.policy.weekday = int(a.fair_price(h) * 0.95)
 		h.policy.weekend = h.policy.weekday
 		h.wear = minf(h.wear, 20.0)
@@ -1371,7 +1482,7 @@ func _short_staff() -> void:
 	for rooms in [10, 18, 24, 32, 56, 64]:
 		var c := Sim.fit_crew({"rooms": rooms}, false)
 		table.append([rooms, c.desk, c.cleaners, c.tech])
-	check(table == [[10, 3, 1, 0], [18, 3, 2, 0], [24, 3, 2, 1], [32, 4, 3, 2], [56, 4, 6, 3], [64, 5, 7, 3]], "每种大小该有几个人（房间、前台、客房、维修）：%s" % [table])
+	check(table == [[10, 3, 1, 0], [18, 3, 2, 0], [24, 3, 3, 1], [32, 4, 3, 2], [56, 4, 6, 3], [64, 5, 6, 3]], "每种大小该有几个人（房间、前台、客房、维修）：%s" % [table])
 	var small = start(9, 0, 900000)
 	check(Sim.short_text(small.player()).is_empty(), "10 间的小店，最少的人手就够，不提醒")
 	var end := {}
