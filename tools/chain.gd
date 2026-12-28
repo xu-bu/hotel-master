@@ -1,5 +1,5 @@
 extends SceneTree
-## 长局跑数：开连锁、渠道、翻修、加装、代管哪条路划算。
+## 长局跑数：开连锁、渠道、翻修、加装哪条路划算。
 ## godot --headless --path . -s tools/chain.gd -- 局数 周数 起始地段 [只跑名字里含这个词的]
 ## 名字带“装修”的只有从空楼（如地段 3）开始才有用，接手的店不能换风格
 const Sim = preload("res://sim/sim.gd")
@@ -8,8 +8,6 @@ const STRATS := {
 	"只守一家": {},
 	"有钱就开店": {"expand": true},
 	"借钱开店": {"expand": true, "borrow": true},
-	"借钱开店+代管": {"expand": true, "borrow": true, "manage": true},
-	"一家+代管": {"manage": true},
 	"少曝光": {"ota": 0},
 	"多曝光": {"ota": 2},
 	"会员95折": {"member": 1},
@@ -52,7 +50,7 @@ func _init() -> void:
 			ends[sim.s.over] = int(ends.get(sim.s.over, 0)) + 1
 			worth.append(sim.sale_value() - float(STRATS[k].get("cash", 0)) if sim.s.over in ["", "closed"] else 0.0)
 			shops += sim.mine().size()
-			own += sim.own().size()
+			own += sim.mine().size()
 			occ += sim.s.history[-1].occ
 			for i in sim.s.history.size():
 				if sim.s.history[i].hotels > 1:
@@ -88,7 +86,7 @@ static func _care(sim, h: Dictionary, st: Dictionary) -> void:
 	h.policy.member = st.get("member", 0)
 	h.policy.pay = st.get("pay", 1)
 	h.perks = st.get("perks", []).duplicate()
-	if not h.mgr.is_empty() or h.managed:
+	if not h.mgr.is_empty():
 		return
 	if not h.hist.is_empty():
 		var rec: Dictionary = h.hist[-1]
@@ -118,7 +116,7 @@ static func _care(sim, h: Dictionary, st: Dictionary) -> void:
 
 
 static func _expand(sim, st: Dictionary) -> void:
-	if sim.own().size() >= 6 or sim.s.history.size() < 13:
+	if sim.mine().size() >= 6 or sim.s.history.size() < 13:
 		return
 	var best := -1
 	for lot in Sim.city_lots(sim.s.city):
@@ -148,7 +146,6 @@ static func _pick(sim, st: Dictionary) -> int:
 	match e.kind:
 		"deal", "sale", "soft", "prepay", "feud": return Sim.default_choice(e)
 		"corp": return st.get("corp", 2)
-		"manage": return 0 if st.get("manage", false) else 2
 		"lease": return st.get("lease", 2)
 		"stay": return 0
 	return 0

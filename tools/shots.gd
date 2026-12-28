@@ -160,9 +160,30 @@ func _run() -> void:
 	await shot("08_event")
 	var was: Dictionary = ui.sim.s.event
 	ui.sim.s.event = was.duplicate()
-	ui.sim.s.event.merge({"kind": "walk", "title": "7 位客人到店，没有房了", "text": ui.sim.walk_why(1, 6, "昨晚住过和没扫完的要打扫 24 间，2 名客房员工最多打扫 22 间，人手不够。干得也慢：客房员工太累（疲劳 72，慢 24%）"), "options": ["转去别的酒店，付房费和车费（¥2,900）", "道歉退款，不赔偿（会有差评）"], "count": 7, "cost": 2900}, true)
+	ui.sim.s.event.merge({"kind": "walk", "title": "1 位客人到店，没有房了", "text": ui.sim.full_text(9, 3, 0, 0) + ui.sim.walk_why(1, 0, ""), "options": ["转去别的酒店，付房费和车费（¥560）", "道歉退款，不赔偿（会有差评）"], "count": 1, "cost": 560}, true)
 	await process_frame
 	await shot("08b_noroom")
+	# 随机事件：恶意竞争和其他，还有经营页写着哪些事在影响这家店
+	var luck := RandomNumberGenerator.new()
+	luck.seed = 7
+	var keep: Dictionary = ui.sim.s.duplicate(true)
+	for kind in ui.Sim.SABOTAGE + ui.Sim.LUCK:
+		ui.sim.s.event = {}
+		ui.sim.s.queue = []
+		ui.sim._random_event(ui.sim.player(), kind, int(ui.sim.s.day) - 1, luck)
+		ui.sim.s.event.t = 0.0
+		await process_frame
+		await shot("09_" + kind)
+		if kind in ["war", "road", "film", "tour"]:
+			ui.sim.answer(0)
+	ui.sim.s.event = {}
+	await press("经营")
+	for x in ui.find_children("*", "ScrollContainer", true, false):
+		x.scroll_vertical = 420
+	await process_frame
+	await shot("09_happening")
+	await press("回到酒店")
+	ui.sim.s = keep
 	ui.sim.s.event = was
 	await process_frame
 	for i in ui.TABS.size():
@@ -313,7 +334,7 @@ func _run() -> void:
 	promo.viral = false
 	promo.fame = 0.0
 	await press("设施")
-	# 三家店：自己管一家，店长管一家，替业主管一家
+	# 三家店：自己管一家，店长管一家，店长再管一家大的
 	await press("公司")
 	await press("再租一栋楼")
 	await press("滨江")
@@ -328,7 +349,8 @@ func _run() -> void:
 	await shot("31_expand_crew")
 	await press("签下租约")
 	await press("开业")
-	ui.sim._answer_managed({"lot": 9, "base": 0.04, "bonus": 0.1, "who": "两兄弟", "day": int(ui.sim.s.day)}, 0)
+	ui.sim.expand(9, {"desk": 3, "cleaners": 5, "mgr": ui.sim.candidates()[0], "kiosk": true})
+	ui.sim.open_hotel()
 	ui.sim.player().corp = [{"name": "一家设计院", "rooms": 4, "price": 300, "until": int(ui.sim.s.day) + 80}]
 	ui.sim.player().gear = {"bed": {"rooms": range(12), "day": int(ui.sim.s.day)}}
 	ui.day_seconds = 0.25

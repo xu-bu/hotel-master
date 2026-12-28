@@ -823,7 +823,7 @@ func _location_part(v: Node, lot: Dictionary, bare: bool) -> void:
 	var rank := Sim.lot_rank(lot)
 	_pair(v, "地段", rank, C.GREEN if rank in ["一流", "好"] else (C.TEXT if rank == "普通" else C.AMBER), true)
 	_pair(v, "客源", "商务客%s，家庭客%s" % [_many(lot.business), _many(lot.family)])
-	_pair(v, "房价上限（简装）", "¥%d" % int(lot.cap))
+	_pair(v, "建议最高房价（简装）", "¥%d" % int(lot.cap))
 	var now := "hostel" if lot.has("need") else ("clean" if bare else "")
 	_outlook_row(v, "开廉价店" if now == "hostel" else ("装成简装" if bare else "接手后"), sim.outlook(lot, now))
 	if now != "clean":
@@ -978,9 +978,9 @@ func _fill_chips() -> void:
 			b.add_theme_color_override("font_color", C.RED)
 
 
-## 停业、要搬走、业主快没钱：标签上加感叹号
+## 停业、要搬走：标签上加感叹号
 func _needs_you(h: Dictionary) -> bool:
-	return not h.open or int(h.leave) >= 0 or (h.managed and int(h.cash) < 20000)
+	return not h.open or int(h.leave) >= 0
 
 
 func _chip_state() -> String:
@@ -1237,7 +1237,7 @@ func _update_live() -> void:
 	live.date.value.text = "%02d:%02d" % [mini(23, minutes / 60), minutes / 10 % 6 * 10]
 	live.date.note.text = "%d 月，第 %d 周 %s" % [Sim.month_of(day), day / 7 + 1, Sim.WEEKDAY[day % 7]]
 	var cash: float = sim.live_cash()
-	live.cash.title.text = "业主的钱" if h.managed else "现金"
+	live.cash.title.text = "现金"
 	live.cash.value.text = _yuan(cash)
 	live.cash.value.add_theme_color_override("font_color", C.RED if cash < 15000 else C.TEXT)
 	var today := 0.0
@@ -1488,8 +1488,6 @@ func show_manage(which: int) -> void:
 	var info := _row(root)
 	_label(info, "酒店已暂停，慢慢想", 18, C.GREEN)
 	_gap(info)
-	if sim.player().managed:
-		_label(info, "业主的钱 %s" % _yuan(sim.live_cash()), 20, C.AMBER)
 	_label(info, "现金 %s" % _yuan(sim.live_cash({})), 22, C.TEXT, true)
 	_button(info, "重开", _restart)
 	if not TABS[tab] in ["账本", "公司"]:  # 这两页看的是全公司
@@ -1586,7 +1584,7 @@ func _show_team(role := "desk") -> void:
 		_label(body, "已招 %d 名%s，%s。" % [coming, Sim.ROLE_NAME[role], _arrive(h)] if coming > 0 else "现在没有%s，点下面的“招人”。" % Sim.ROLE_NAME[role], 18, C.MUTED)
 	for i in list.size():
 		var p: Dictionary = list[i]
-		var row := _person_row(body, p, "心情 %d（%s），来了 %d 周" % [int(p.mood), Sim.mood_tier(p.mood).name, maxi(0, (int(sim.s.day) - int(p.day)) / 7)], true, "辞退", func():
+		var row := _person_row(body, p, "心情 %d（%s），来了 %d 周%s" % [int(p.mood), Sim.mood_tier(p.mood).name, maxi(0, (int(sim.s.day) - int(p.day)) / 7), "，单独加薪 ¥%s" % Sim.money(p["raise"]) if p.has("raise") else ""], true, "辞退", func():
 			close_overlay()
 			_fire(role, i))
 		if not sim.transfer_targets(role, h).is_empty():
@@ -1703,9 +1701,8 @@ func _tab_rules(v: Node, w: Node) -> void:
 	_label(v, "房价和规则，明天起生效", 20, C.AMBER, true)
 	var mine: bool = h.mgr.is_empty() or not p.auto
 	var step: int = 5 if sim.fair_price(h) < 450.0 else 20  # 贵的店一次多调一点
-	var most := maxi(900, int(ceil(sim.cap_of(h) * 1.6 / 20.0)) * 20)
-	_stepper(v, "weekday", "平日房价", "周日到周四。合理价约 ¥%d，上限 ¥%d" % [int(sim.fair_price(h)), int(sim.cap_of(h))], "¥%d" % p.weekday, step, 80, most, mine)
-	_stepper(v, "weekend", "周末房价", "周五和周六" if mine else "店长每周一调整房价", "¥%d" % p.weekend, step, 80, most, mine)
+	_stepper(v, "weekday", "平日房价", "周日到周四。合理价约 ¥%d。没有上限，但超过 ¥%d 客人会明显变少" % [int(sim.fair_price(h)), int(sim.cap_of(h))], "¥%d" % p.weekday, step, 80, int(p.weekday) + step, mine)
+	_stepper(v, "weekend", "周末房价", "周五和周六" if mine else "店长每周一调整房价", "¥%d" % p.weekend, step, 80, int(p.weekend) + step, mine)
 	_stepper(v, "surge", "快满房时涨价", "预测入住率超过 85% 时", "+%d%%" % p.surge, 5, 0, 50)
 	_stepper(v, "discount", "冷清时降价", "预测入住率低于 50% 时", "−%d%%" % p.discount, 5, 0, 40)
 	_stepper(v, "overbook", "超售", "满房后还多接几个预订，抵消订了不来的客人", "%d 间" % p.overbook, 1, 0, int(p.overbook) + 1)  # 没有上限
@@ -1726,16 +1723,16 @@ func _tab_rules(v: Node, w: Node) -> void:
 		_label(v, x, 17, C.RED, false, true)
 	if h.kiosk:
 		var wear := int(h.kiosk_wear)
-		_label(v, "自助入住机坏了，夜里的客人都要前台办入住。" if h.kiosk_broken else "自助入住机：夜里客人自己办入住。" + ("" if h.managed else "老化 %d%%，越旧越容易坏。" % wear), 17, C.RED if h.kiosk_broken else C.GREEN, false, true)
+		_label(v, "自助入住机坏了，夜里的客人都要前台办入住。" if h.kiosk_broken else "自助入住机：夜里客人自己办入住。老化 %d%%，越旧越容易坏。" % wear, 17, C.RED if h.kiosk_broken else C.GREEN, false, true)
 		if h.kiosk_broken and wear < 100:
 			_act_button(v, "修好（¥%s）" % Sim.money(Sim.KIOSK_FIX), func():
 				sim.fix_kiosk()
 				_did()).disabled = sim.live_cash() < Sim.KIOSK_FIX
-		if not h.managed and (wear >= 40 or h.kiosk_broken):
+		if wear >= 40 or h.kiosk_broken:
 			_act_button(v, "正在换新机器" if sim.has_job("kiosk") else "换一台新的（¥%s）" % Sim.money(Sim.KIOSK_COST), func():
 				sim.buy_kiosk()
 				_did()).disabled = sim.has_job("kiosk") or sim.live_cash() < Sim.KIOSK_COST
-	elif not h.managed:
+	else:
 		var kb := _act_button(v, "正在装自助入住机" if sim.has_job("kiosk") else "装自助入住机（¥%s，前台少雇 2 人）" % Sim.money(Sim.KIOSK_COST), func():
 			sim.buy_kiosk()
 			_did())
@@ -1760,6 +1757,11 @@ func _tab_rules(v: Node, w: Node) -> void:
 	w.add_child(chart)
 	_label(w, "黄色会自动涨价，红色会自动降价，入住率按调价后的房价算。竖线是误差范围，碰到顶就可能订满。", 16, C.MUTED, false, true)
 	_rate_part(w, h)
+	var now: Array = sim.happening(h)
+	if not now.is_empty():
+		_label(w, "正在影响这家店", 20, C.AMBER, true)
+		for x in now:
+			_pair(w, x[0], x[1], C.GREEN if x[2] else C.RED)
 	_label(w, "城市活动", 20, C.AMBER, true)
 	var ev: Array = sim.upcoming_events(28)
 	if ev.is_empty():
@@ -1806,18 +1808,17 @@ func _mood_part(v: Node, h: Dictionary) -> void:
 			b.add_theme_font_size_override("font_size", 18)
 			b.size_flags_horizontal = SIZE_EXPAND_FILL
 	_label(v, "这家店的人工一共每月约 ¥%s。" % Sim.money(Sim.per_month(Sim.wages_week(h))) + ("" if Sim.began(h) else "开业那天开始算。"), 15, C.MUTED)
-	if not h.managed:
-		_pair(v, "本期已计提工资", _yuan(h.wages_due), C.RED if h.withhold_pay else C.TEXT)
-		if h.withhold_pay:
-			_label(v, "已决定拖欠本期工资：发薪日不扣款，心情约 −%d，%s。" % [int(Sim.WITHHOLD_MOOD), _sue_text(h)], 16, C.RED, false, true)
-			_act_button(v, "撤销拖欠，本期照常发放", func():
-				sim.set_wage_delay(false)
-				_did(), "good")
-		else:
-			_button(v, "拖欠本期工资", func():
-				_confirm("拖欠本期工资？", "发薪日不支付已计提的 ¥%s，欠款仍然保留。员工心情立即掉约 %d，%s；仲裁后仍须补发，%s赔偿。" % [Sim.money(h.wages_due), int(Sim.WITHHOLD_MOOD), _sue_text(h), "可能还要" if sim.arbitration_chance(h) < 1.0 else "还一定要"], "确认拖欠", func():
-					sim.set_wage_delay(true)
-					_did())).disabled = float(h.wages_due) <= 0.0
+	_pair(v, "本期已计提工资", _yuan(h.wages_due), C.RED if h.withhold_pay else C.TEXT)
+	if h.withhold_pay:
+		_label(v, "已决定拖欠本期工资：发薪日不扣款，心情约 −%d，%s。" % [int(Sim.WITHHOLD_MOOD), _sue_text(h)], 16, C.RED, false, true)
+		_act_button(v, "撤销拖欠，本期照常发放", func():
+			sim.set_wage_delay(false)
+			_did(), "good")
+	else:
+		_button(v, "拖欠本期工资", func():
+			_confirm("拖欠本期工资？", "发薪日不支付已计提的 ¥%s，欠款仍然保留。员工心情立即掉约 %d，%s；仲裁后仍须补发，%s赔偿。" % [Sim.money(h.wages_due), int(Sim.WITHHOLD_MOOD), _sue_text(h), "可能还要" if sim.arbitration_chance(h) < 1.0 else "还一定要"], "确认拖欠", func():
+				sim.set_wage_delay(true)
+				_did())).disabled = float(h.wages_due) <= 0.0
 
 
 func _sue_text(h: Dictionary) -> String:
@@ -1919,8 +1920,8 @@ func _tab_channels(v: Node, w: Node) -> void:
 		return
 	var k: Dictionary = h.books[-1].sum
 	var total := maxf(1.0, k.nights)
-	var site := maxf(0.0, float(k.nights) - k.corp - k.direct)
-	for x in [["订房网站", site], ["直接订房", k.direct], ["企业协议", float(k.corp)]]:
+	var site := maxf(0.0, float(k.nights) - k.corp - k.direct - k.group)
+	for x in [["订房网站", site], ["直接订房", k.direct], ["企业协议", float(k.corp)], ["旅行团和剧组", float(k.group)]]:
 		_pair(w, x[0], "%d 晚，%d%%" % [int(round(x[1])), int(round(100.0 * x[1] / total))])
 		_bar(w, 100.0 * x[1] / total, C.AMBER)
 	_pair(w, "付给网站的佣金", _yuan(-float(k.commission)), C.RED)
@@ -1944,11 +1945,11 @@ func _promotion(w: Node, h: Dictionary) -> void:
 			_did()).disabled = why != ""
 	_label(w, "装修档次越高越好拍照，涨得越多。" + ("这家低于简装，照片要修过才好看：客人会变多，但多出来的客人多半觉得上当，会直接留一星。" if Sim.below_simple(h) else "") + "不推广，人气每周掉约 8%。", 16, C.MUTED, false, true)
 	if h.viral:
-		_label(w, "客人变多，房价上限高 30%，现在是 " + "¥%d。但差评更多，房间旧得更快。人气跌破 %d 就过气。" % [int(sim.cap_of(h)), int(Sim.VIRAL_OUT)], 17, C.GREEN, false, true)
+		_label(w, "客人变多，建议最高房价高 30%，现在是 " + "¥%d。但差评更多，房间旧得更快。人气跌破 %d 就过气。" % [int(sim.cap_of(h)), int(Sim.VIRAL_OUT)], 17, C.GREEN, false, true)
 		if Sim.famous_place(h):
 			_label(w, "客人专门冲着你的店来，现在房价和客源按“好”地段算。过气就会跌回原来的地段。", 17, C.AMBER, false, true)
 		return
-	_label(w, "同时做到下面三条，保持 %d 周，就是网红店，房价上限高 30%%%s：" % [Sim.VIRAL_WEEKS, "，还能摆脱地段的拖累" if Sim.lot_rank(Sim.LOTS[h.lot]) in ["差", "普通"] else ""], 17, C.TEXT, false, true)
+	_label(w, "同时做到下面三条，保持 %d 周，就是网红店，建议最高房价高 30%%%s：" % [Sim.VIRAL_WEEKS, "，还能摆脱地段的拖累" if Sim.lot_rank(Sim.LOTS[h.lot]) in ["差", "普通"] else ""], 17, C.TEXT, false, true)
 	for x in sim.viral_checks(h):
 		_pair(w, ("✓ " if x[2] else "✗ ") + x[0], "现在 " + x[1], C.GREEN if x[2] else C.MUTED)
 	if int(h.fame_weeks) > 0:
@@ -1977,20 +1978,16 @@ func _tab_facility(v: Node, w: Node) -> void:
 	if level == 2 and Sim.upkeep(h) < 2:
 		hint = "维修工不够，现在按“普通”算。去“经营”里招"
 	_stepper(v, "maint", "日常保养", hint, MAINT_NAME[level], 1, 0, 2)
-	if h.managed:
-		_label(v, "楼是业主的，翻修、加装和加盖都由业主决定。", 16, C.MUTED, false, true)
-	else:
-		_renovation_part(v, h, cash)
+	_renovation_part(v, h, cash)
 	v.add_child(HSeparator.new())
 	_boiler_part(v, h, cash)
 	if Photos.has(Photos.look_of(h)):
 		_photo_button(w, Photos.look_of(h), "%s · %s" % [Sim.LOTS[h.lot].area, h.sign], h.sign, h)
 	_building_part(w, h, cash)
-	if not h.managed:
-		w.add_child(HSeparator.new())
-		_fac_part(w, h)
-		w.add_child(HSeparator.new())
-		_gear_part(w, h)
+	w.add_child(HSeparator.new())
+	_fac_part(w, h)
+	w.add_child(HSeparator.new())
+	_gear_part(w, h)
 
 
 func _renovation_part(v: Node, h: Dictionary, cash: float) -> void:
@@ -2261,18 +2258,16 @@ func _show_rooms() -> void:
 func _building_part(w: Node, h: Dictionary, cash: float) -> void:
 	_label(w, "楼和扩建", 20, C.AMBER, true)
 	var lot: Dictionary = Sim.LOTS[h.lot]
-	_pair(w, "产权", "业主的" if h.managed else ("自己的" if h.owned else "租的，每月 %s%s" % [_yuan(h.rent), "，已预付 %d 个月" % h.prepaid if int(h.prepaid) > 0 else ""]))
+	_pair(w, "产权", "自己的" if h.owned else "租的，每月 %s%s" % [_yuan(h.rent), "，已预付 %d 个月" % h.prepaid if int(h.prepaid) > 0 else ""])
 	_pair(w, "建筑风格", lot.look)
 	_pair(w, "现在", "%d 层，%d 间房%s" % [h.floors, h.rooms, "，有电梯" if h.lift else "，没有电梯"])
 	if h.owned:
 		_pair(w, "城市规划限高", "%d 层" % lot.max_floors)
 		_pair(w, "地基能承受", "%d 层" % h.foundation)
-	elif not h.managed:
+	else:
 		_pair(w, "最多能租到", "第 %d 层" % lot.max_floors)
 	for j in sim.progress_list():
 		_pair(w, j.name, "还剩 %d 天" % int(ceil(float(j.left) - 0.01)) if j.left > 0 else "等待中", C.AMBER)
-	if h.managed:
-		return
 	w.add_child(HSeparator.new())
 	if h.owned:
 		_floor_part(w, h, cash)
@@ -2384,7 +2379,7 @@ func _tab_ledger(v: Node, w: Node) -> void:
 	var due: Array = []
 	var many: bool = sim.mine().size() > 1
 	var waiting: float = sim.receivable_total(sim.s.co)
-	for o in sim.own():
+	for o in sim.mine():
 		var tag: String = sim.place(o) if many else ""
 		waiting += sim.receivable_total(o)
 		if not o.owned:
@@ -2460,9 +2455,7 @@ func _month_report(v: Node, b: Dictionary) -> void:
 
 func _profit_table(v: Node, w: Dictionary) -> void:
 	_pair(v, "房费收入", _yuan(w.revenue), C.GREEN)
-	if float(w.fees) >= 1.0:
-		_pair(v, "代管的管理费", _yuan(w.fees), C.GREEN)
-	for x in [["平台佣金", w.commission], ["会员折扣和推广", w.promo], ["工资", w.wages], ["租金、房产税和保险" if sim.own().any(func(o): return o.owned) else "租金", w.rent], ["布草和用品", w.supplies], ["水电", w.utilities], ["保养材料", w.maint], ["系统、保险、电梯、设施", w.fixed], ["贷款利息", w.interest], ["一次性支出", w.other]]:
+	for x in [["平台佣金", w.commission], ["会员折扣和推广", w.promo], ["工资", w.wages], ["租金、房产税和保险" if sim.mine().any(func(o): return o.owned) else "租金", w.rent], ["布草和用品", w.supplies], ["水电", w.utilities], ["保养材料", w.maint], ["系统、保险、电梯、设施", w.fixed], ["贷款利息", w.interest], ["一次性支出", w.other]]:
 		if float(x[1]) >= 1.0:
 			_pair(v, x[0], _yuan(-float(x[1])))
 	var p: float = sim.week_profit(w)
@@ -2518,9 +2511,7 @@ func _tab_bank(v: Node, w: Node) -> void:
 
 	_label(w, "买下%s这栋楼" % Sim.LOTS[h.lot].area, 20, C.AMBER, true)
 	var price: float = sim.building_value(h)
-	if h.managed:
-		_label(w, "这是业主的楼，不能买。", 17, C.MUTED)
-	elif h.owned:
+	if h.owned:
 		_pair(w, "现在的市价", _yuan(price))
 	else:
 		_pair(w, "楼价", _yuan(price))
@@ -2572,7 +2563,7 @@ func _tab_bank(v: Node, w: Node) -> void:
 	_label(w, "差旅预算大约提前两个月反映经济变化，但不一定准。经济变差时，客人变少，楼价也会跌。", 16, C.MUTED, false, true)
 
 
-## 所有的店，开分店，代管
+## 所有的店，开分店
 func _tab_company(v: Node, w: Node) -> void:
 	var list: Array = sim.mine()
 	_label(v, "你管的店（%d 家）" % list.size(), 20, C.AMBER, true)
@@ -2591,9 +2582,6 @@ func _tab_company(v: Node, w: Node) -> void:
 	_button(w, "再租一栋楼", _start_expand, true)
 	_shortage_note(w)
 	_label(w, "分档：0–8 人不用店长，9–18 人 1 位，19–32 人 2 位，33–50 人 3 位，51–72 人 4 位，73–94 人 5 位，之后每多 22 人加 1 位。店长不够也能开业，但没有店长的店会变乱，超出越多越乱。廉价小店前台自己能看店，不受影响。同一个区域开得越多，每家分到的客人越少；所有自己的店共用一个钱包，一家亏钱会拖累全部。", 16, C.MUTED, false, true)
-	w.add_child(HSeparator.new())
-	_label(w, "替业主管酒店", 20, C.AMBER, true)
-	_label(w, "经营满半年，平均评分到 3.6 左右（廉价店 3.4，破旧店不看评分），就会有业主找上门，弹出卡片。钱由业主出，你只拿管理费，最多 %d 家。" % Sim.MANAGED_MAX, 16, C.MUTED, false, true)
 
 
 func _hotel_card(v: Node, h: Dictionary) -> void:
@@ -2611,10 +2599,7 @@ func _hotel_card(v: Node, h: Dictionary) -> void:
 	_pair(c, "店长", ("没有，你亲自管" if Sim.needs_manager(h) else "不用，前台自己看店") if h.mgr.is_empty() else h.mgr.name)
 	_pair(c, "员工心情 %d，%s" % [int(h.mood), Sim.mood_tier(h.mood).name], "%d 星" % h.star if int(h.star) > 0 else "没有星级", C.TEXT if float(h.mood) >= Sim.MOOD_BAD else C.RED)
 	var today := int(sim.s.day)
-	if h.managed:
-		_pair(c, "业主：%s" % h.deal.who, "收入的 %.1f%% + 利润的 %d%%" % [h.deal.base * 100.0, int(round(h.deal.bonus * 100))])
-		_pair(c, "合同", "还剩 %d 周" % int(ceil((int(h.deal.until) - today) / 7.0)))
-	elif int(h.leave) >= 0:
+	if int(h.leave) >= 0:
 		_pair(c, "要交楼", "还有 %d 天" % (int(h.leave) - today + 1), C.RED)
 	elif not h.owned:
 		_pair(c, "租约", "还剩 %d 周" % int(ceil((int(h.lease_end) - today) / 7.0)))
@@ -2622,14 +2607,7 @@ func _hotel_card(v: Node, h: Dictionary) -> void:
 	_button(r, "去看看", func():
 		sim.s.sel = int(h.id)
 		show_hotel()).size_flags_horizontal = SIZE_EXPAND_FILL
-	if h.managed:
-		var quit := _button(r, "不再代管", func():
-			_confirm("不再代管？", "合同马上结束，结清管理费。商誉会降一点。", "结束", func():
-				sim.quit_managed(h)
-				_did()))
-		quit.size_flags_horizontal = SIZE_EXPAND_FILL
-		quit.disabled = sim.mine().size() < 2
-	elif sim.own().size() > 1:
+	if sim.mine().size() > 1:
 		var got: float = sim.transfer_value(h)
 		var sell := _button(r, "转让，拿回 %s" % _yuan(got), func():
 			_confirm("转让%s店？" % sim.place(h), "到手 %s，包括转让费和押金。员工和设备都留给接手的人，不能反悔。" % _yuan(got), "转让", func():

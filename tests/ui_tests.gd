@@ -42,6 +42,7 @@ func _run() -> void:
 			await _test_new_game()
 			await _test_staff()
 			await _test_overbook()
+			await _test_price_no_limit()
 			await _test_steppers()
 			await _test_every_button()
 			await _test_swipe()
@@ -114,7 +115,7 @@ func _make_states() -> void:
 	for i in 14:
 		var r: String = sim.advance()
 		while r == "event":
-			r = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind == "feud" else 0)  # 辞退了人会不够，要停业
+			r = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["feud"] + Sim.SABOTAGE + Sim.LUCK else 0)  # 辞退了人会不够，要停业
 	assert(sim.player().open)
 	sim.begin_day()
 	sim.s.clock = 0.5
@@ -130,7 +131,7 @@ func _make_states() -> void:
 	sim.sell_asset(2)
 	sim.s.event = {"kind": "deal", "day": int(sim.s.day) - 1, "t": 0.4, "asset": 0, "price": 40000, "fee": 1500, "worth": 60000.0, "bad": false, "title": "一家旅行社破产，低价卖资产", "text": "测试", "options": ["先查", "直接买", "不买"], "need": [1500, 40000, 0]}
 	states["楼是自己的"] = sim.s.duplicate(true)
-	# 三家店：一家自己管，一家有店长，一家替业主管
+	# 三家店：一家自己管，一家有店长，一家有店长的机场店
 	sim.player().owned = false
 	sim.s.event = {}
 	sim.s.co.cash = 900000
@@ -138,8 +139,7 @@ func _make_states() -> void:
 	sim.expand(6, {"desk": 1, "cleaners": 3, "mgr": who, "kiosk": true})
 	sim.player().corp = [{"name": "一家设计院", "rooms": 3, "price": 300, "until": int(sim.s.day) + 60}]
 	sim.player().gear = {"bed": {"rooms": [0, 1, 2], "day": int(sim.s.day)}}
-	var spare: Array = Sim.city_lots(sim.s.city).filter(func(l): return sim.lot_user(l.id).is_empty())
-	sim._answer_managed({"lot": spare[0].id, "base": 0.04, "bonus": 0.1, "who": "两兄弟", "day": int(sim.s.day)}, 0)
+	sim.expand(5, {"desk": 1, "cleaners": 3, "mgr": sim.candidates()[0], "kiosk": true})
 	for i in 3:
 		var r: String = sim.advance()
 		while r == "event":
@@ -149,8 +149,6 @@ func _make_states() -> void:
 	sim.s.event = {}
 	sim.s.queue = []
 	states["三家店，看有店长的"] = sim.s.duplicate(true)
-	sim.s.sel = int(sim.mine()[2].id)
-	states["三家店，看代管的"] = sim.s.duplicate(true)
 	sim.s.sel = int(sim.mine()[0].id)
 	for back in range(1, 60):  # 房租事件有好几种，这里要房东涨租的
 		sim.s.event = sim._lease_offer(sim.mine()[1], int(sim.s.day) - back)
@@ -330,6 +328,19 @@ func _test_staff() -> void:
 	ui._show_hire("cleaners")
 	await f.wait()
 	check(hire.call().is_empty() and "现金不够" in f.look(), "没钱时不能招，并写明原因")
+
+
+## 房价没有上限：一直能加，客人慢慢变少，不会一下子没人
+func _test_price_no_limit() -> void:
+	await open("营业 14 周", "经营")
+	var h: Dictionary = ui.sim.player()
+	h.policy.weekday = 1495
+	ui.show_manage(ui.tab)
+	await f.wait()
+	for i in 5:
+		await tap(f.row("平日房价")[4])
+	check(int(h.policy.weekday) > 1500 or int(ui.sim.player().policy.weekday) > 1500, "平日房价能一直加，现在 ¥%d" % ui.sim.player().policy.weekday)
+	check(not f.row("平日房价")[4].disabled and "没有上限" in f.look(), "还能继续加，并写明超过多少客人会变少")
 
 
 ## 超售没有上限，+ 一直能点
@@ -712,8 +723,6 @@ func _test_company() -> void:
 	await create_timer(0.3).timeout  # 等标签上的感叹号消失
 	await tap(f.buttons().filter(func(b): return b.text.ends_with("火车东站"))[0])
 	check(Sim.LOTS[ui.sim.player().lot].area == "火车东站" and "火车东站" in ui.live.date.title.text, "点标签切换到另一家店")
-	await open("三家店，看代管的", "酒店")
-	check("业主的钱" in f.look(), "代管的店显示业主的钱")
 	await open("三家店，房东来谈", "酒店")
 	check(f.find("签三年") != null and "否则按“答应”处理" in f.look() and f.find("搬走") != null, "房东卡片写明不处理会怎样")
 
@@ -1101,7 +1110,7 @@ func _test_promotion() -> void:
 	h.viral = true
 	ui.show_manage(ui.tab)
 	await f.wait()
-	check("网红店" in f.look() and "房价上限高 30%" in f.look() and "过气" in f.look(), "红了以后写明好处、代价和什么时候过气")
+	check("网红店" in f.look() and "建议最高房价高 30%" in f.look() and "过气" in f.look(), "红了以后写明好处、代价和什么时候过气")
 
 
 ## 工资、福利和评星

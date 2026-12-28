@@ -41,7 +41,7 @@ func _init() -> void:
 					h.policy.weekend = int(sim.fair_price(h))
 					var res: String = sim.advance()
 					while res == "event":
-						res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "sale", "corp", "manage", "lease", "soft", "prepay", "feud"] else 0)
+						res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "sale", "corp", "lease", "soft", "prepay", "feud"] + Sim.SABOTAGE + Sim.LUCK else 0)
 					if w < 12:
 						continue
 					var x: Dictionary = h.hist[-1]

@@ -25,6 +25,7 @@ const PRICE_BASE := 285.0  # 杭州经济型酒店的参考房价
 const PRICE_SCALE := {"business": 81.0, "family": 53.0}
 const RATING_WEIGHT := {"business": 0.8, "family": 1.0}
 const NO_SHOW := {"business": 0.09, "family": 0.05}
+const OVER_CAP := 100.0  # 超过建议最高价后，每贵这么多元（经济型、参考价时），吸引力再多掉 1。越小掉得越快。自定，见 DATA.md
 const OUTSIDE := 1.35  # 城里其他酒店的吸引力
 
 # 成本
@@ -145,15 +146,15 @@ const VIRAL_OUT := 50.0  # 跌破就过气
 const VIRAL_WEEKS := 4
 const VIRAL_RATING := 4.3
 const VIRAL_COND := 80.0
-const VIRAL_CAP := 1.3  # 网红店的房价上限是地段的几倍
-const VIRAL_PULL := 1.60  # 够大，卖到地段上限以上才真有人来
+const VIRAL_CAP := 1.3  # 网红店的建议最高价是地段的几倍
+const VIRAL_PULL := 1.60  # 够大，卖到地段的建议最高价以上才真有人来
 const VIRAL_SCORE := 0.15  # 客人期待高，每条评价低这么多
 const VIRAL_WEAR := 1.5  # 来拍照的人多，房间旧得更快
 const CORP_NAMES := ["一家软件公司", "一家医药公司", "一家设计院", "一家外贸公司", "一家培训机构", "一家电商公司"]
 
 # 装修档次和风格。依据和算法都在 DATA.md，先按真实数据，不为平衡改
 ## h.grade 是第几档。0 是最差的破旧档：上一任老板留下的样子，自己不能选。破旧是用旧了的经济型，按经济型算价；廉价是招待所，房价按一星和二星的真实差距算，所以比破旧还便宜。
-## price 是合理价和房价上限的倍数（杭州各档平均房价之比）；pull 是按合理价卖时多出来的吸引力（由各档入住率反推）；
+## price 是合理价和建议最高价的倍数（杭州各档平均房价之比）；pull 是按合理价卖时多出来的吸引力（由各档入住率反推）；
 ## area 是每间房要装修的面积（平方米），public 是大堂和公共区域相对经济型的倍数；
 ## unit 是每平方米造价；business / family 是对两类客人的额外吸引力，photo 是好不好拍照；
 ## supply 是每间夜多花的服务和用品钱；cond 是完工后的房间状态；points 是评星的设施分
@@ -306,9 +307,6 @@ const FACS := {
 }
 const SQM_PER_ROOM := 30.0  # 每间房连走廊大概占多少平方米，用来把整栋的房租折成每平方米
 
-# 替业主管理
-const OWNERS := ["一位退休的老板", "一家房产公司", "两兄弟", "一位移民国外的业主", "一家投资公司"]
-const MANAGED_MAX := 4
 
 
 const DEAL_FROM_DAY := 56
@@ -416,6 +414,42 @@ const CHAOS := [
 const CHAOS_FINE := 1000
 const CHAOS_SHUT := 3
 
+# ---------- 随机事件 ----------
+# 每家营业中的店每天随机，没有别的发生条件。依据见 DATA.md，没写来源的都是自定
+
+const SABOTAGE := ["smear", "hoax", "poach", "war", "report"]  # 对手恶意竞争
+const LUCK := ["film", "road", "storm", "lost", "tour", "blogger", "found"]  # 其他
+const SABOTAGE_ODDS := 1.0 / 75.0  # 每店每天
+const LUCK_ODDS := 1.0 / 50.0
+const CAUGHT_ODDS := 0.1  # 对手使坏被查出来的可能
+const CAUGHT_APPEAL := 0.4  # 花钱取证时
+const CAUGHT_PAY := 10000  # 查出来以后赔给你多少
+const CAUGHT_REVIEWS := 10  # 传开以后，对手多几条一星
+const SMEAR_COST := 5000  # 对手雇人刷差评花的钱
+const APPEAL_COST := 1000
+const APPEAL_ODDS := 0.7
+const HOAX_NIGHTS := 2
+const HOAX_REAL := 0.15  # 可疑的预订里，每一个是真客人的可能
+const POACH_RAISE := [0.15, 0.30]  # 对手多给几成工资
+const POACH_KEEP := {"raise": 0.2, "bonus": 0.5}  # 加工资、给奖金以后，被挖走的可能剩几成
+const WAR_DAYS := 28
+const WAR_PRICE := 0.6  # 对手卖合理价的几成
+const WAR_PULL := -0.25  # 没有登记在册的对手时，直接让客人少一些
+const WAR_GIFT := 8  # 送早餐和水果，每间夜
+const REPORT_FINE := [2000, 10000]  # 第一次，一年里再犯
+const FILM_NIGHTS := 3
+const ROAD_DAYS := 42
+const ROAD_PULL := -0.30
+const ROAD_SCORE := -0.15
+const ROAD_RELIEF := 0.2  # 谈成了，房东减几成租
+const STORM_RAISE := 0.5  # 趁台风涨价几成
+const STORM_FINE := 3.0  # 被查到，除了没收多赚的，再罚多赚的几倍。法规是 5 倍以下
+const LOST_SHARE := 0.4  # 店里有责任时赔几成
+const TOUR_ROOMS := 8
+const TOUR_OFF := 0.8
+const BLOGGER_FAME := 0.6  # 白住的博主，效果是花钱请的几成
+const FOUND_BONUS := 500
+
 # ---------- 客人评价的文字 ----------
 
 const QUOTES := {
@@ -433,6 +467,8 @@ const QUOTES := {
 	"queue": ["前台就一个人，排队等了半小时才办好入住。", "退房排长队，差点误了车。"],
 	"rude_by": ["%s一直甩脸色，问什么都不耐烦。", "%s说话很冲，住得一肚子气。"],
 	"nice_by": ["%s特别热情，还帮忙提行李。", "%s说话很好听，住得很开心。"],
+	"road": ["门口在修路，早上七点就开始钻地。", "路都挖开了，拖着箱子绕了一大圈。"],
+	"fake": ["太差了，千万别来。", "谁住谁后悔。", "垃圾酒店，一星都嫌多。"],
 	"good": ["干净舒服，位置方便。", "老板很热情，会再来。", "睡得很好，早上还帮忙叫车。", "这个价位很满意。"],
 	"meh": ["还行，没什么特别的。", "中规中矩。"],
 }

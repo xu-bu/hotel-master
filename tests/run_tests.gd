@@ -44,7 +44,7 @@ func run(sim, weeks: int) -> void:
 	for i in weeks:
 		var res: String = sim.advance()
 		while res == "event":
-			res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "corp", "manage", "lease", "sale", "stay", "soft", "prepay", "feud"] else 0)
+			res = sim.resolve(Sim.default_choice(sim.s.event) if sim.s.event.kind in ["deal", "corp", "lease", "sale", "stay", "soft", "prepay", "feud"] + Sim.SABOTAGE + Sim.LUCK else 0)
 		if res == "over":
 			return
 
@@ -383,7 +383,7 @@ func _init() -> void:
 	run(n, 3)
 	check(n.player().cond > Sim.RENO_COND - 1.0 and Sim.sellable(n.player()) == 10, "第三周已经完工，房间状态变成 %.0f" % n.player().cond)
 
-	# 房价上限：超过上限后几乎没人来，房间再新也一样
+	# 定得太离谱，房间再新也几乎没人来
 	var pricey = start(5, 0, 1, 1)
 	pricey.player().cond = 95.0
 	var pp: Dictionary = pricey.player().policy.duplicate()

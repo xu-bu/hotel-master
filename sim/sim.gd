@@ -376,13 +376,13 @@ func _make_hotel(lot: Dictionary, title: String, is_player: bool) -> Dictionary:
 	var style: String = lot.get("style", "" if is_player else "clean")
 	var h := {
 		"sign": lot.name, "bare": is_player and lot.get("bare", false), "built": is_player and lot.get("bare", false), "renewed": false, "free_days": FREE_DAYS if is_player and lot.get("bare", false) else 0,
-		"name": title, "player": is_player, "id": -1, "managed": false, "mgr": {}, "mult": 1.0, "deposit": deposit(lot),
+		"name": title, "player": is_player, "id": -1, "mgr": {}, "mult": 1.0, "deposit": deposit(lot),
 		"lease_end": int(s.day) + LEASE_DAYS, "leave": -1, "hist": [], "report": {}, "op_today": 0.0, "lot": int(lot.id), "rooms": int(lot.rooms), "floors": int(lot.floors),
 		"wings": 0, "leased": 0, "added": 0,  # 几层已经整层租下、一共多租了几间房的地方、自己加盖了几间
 		"rent": int(lot.rent), "cash": 0, "cond": float(lot.cond), "wear": 100.0 - float(lot.cond),
 		"known_wear": -1, "known_wear_day": -1, "dirty": 0, "occupied": 0, "late": 0, "fatigue": 20.0,
 		"open": not is_player, "reno": 0, "reno_kind": "", "reopen": "", "grade": int(STYLES[style].tier) if style != "" else 0, "style": style, "gear": {}, "fac": {},
-		"tough": false, "prepaid": 0, "bond_day": -1, "direct": 0.0, "corp": [], "deal": {}, "fee_due": 0.0,
+		"tough": false, "prepaid": 0, "bond_day": -1, "direct": 0.0, "corp": [], "effects": [], "blocks": [], "fined": -1, "war": -1,
 		"mood": MOOD_OK, "perks": [], "star": 0, "star_day": 0,
 		"fame": 0.0, "fame_weeks": 0, "viral": false, "note_day": -99, "kiosk": not is_player, "kiosk_wear": 0.0, "kiosk_broken": false,  # 对手都装了自助机
 		"owned": false, "price_months": int(town(lot).price_months), "jobs": [], "board": [], "flow": [], "tech": 0,
@@ -404,7 +404,7 @@ func _make_hotel(lot: Dictionary, title: String, is_player: bool) -> Dictionary:
 func _blank_week() -> Dictionary:
 	return {
 		"nights": 0, "capacity": 0, "revenue": 0.0, "commission": 0.0, "wages": 0.0, "rent": 0.0,
-		"supplies": 0.0, "utilities": 0.0, "maint": 0.0, "fixed": 0.0, "other": 0.0, "interest": 0.0, "capex": 0.0, "deals": 0.0, "fees": 0.0, "promo": 0.0, "corp": 0, "direct": 0.0,
+		"supplies": 0.0, "utilities": 0.0, "maint": 0.0, "fixed": 0.0, "other": 0.0, "interest": 0.0, "capex": 0.0, "deals": 0.0, "promo": 0.0, "corp": 0, "direct": 0.0, "group": 0,
 		"noshow": 0, "walked": 0, "oversold": 0, "late_why": "", "late": 0, "turned_away": 0, "score": 0.0, "scored": 0,
 		"business": 0, "family": 0, "days": [], "complaints": {},
 	}
@@ -441,14 +441,9 @@ func player() -> Dictionary:
 	return mine()[0]
 
 
-## 玩家在管的所有店，包括替别人管的
+## 玩家的所有店
 func mine() -> Array:
 	return s.hotels.filter(func(h): return h.player)
-
-
-## 玩家自己的店，不含替别人管的
-func own() -> Array:
-	return s.hotels.filter(func(h): return h.player and not h.managed)
 
 
 func hotel(id: int) -> Dictionary:
@@ -458,9 +453,9 @@ func hotel(id: int) -> Dictionary:
 	return {}
 
 
-## 这家店花的是谁的钱（空的表示公司）：自己的店花公司的，对手和托管的店花它自己的
+## 这家店花的是谁的钱（空的表示公司）：自己的店花公司的，对手花它自己的
 func wallet(h: Dictionary) -> Dictionary:
-	return s.co if h.is_empty() or (h.player and not h.managed) else h
+	return s.co if h.is_empty() or h.player else h
 
 
 ## 店多了以后，消息前面加上地段名
@@ -587,7 +582,11 @@ static func wages_month(where: Dictionary, desk: int, cleaners: int, tech: int) 
 static func wages_week(h: Dictionary) -> float:
 	var people := int(h.policy.desk) + int(h.policy.cleaners) + int(h.tech)
 	var base := wages_month(h, int(h.policy.desk), int(h.policy.cleaners), int(h.tech)) * (1.0 + float(PAY[h.policy.get("pay", 1)]))
-	return (base + people * perk_cost(h) + int(h.get("mgr", {}).get("wage", 0))) * 12.0 / 52.0
+	var more := 0  # 单独加过工资的人
+	for role in h.get("team", {}):
+		for p in h.team[role]:
+			more += int(p.get("raise", 0))
+	return (base + more + people * perk_cost(h) + int(h.get("mgr", {}).get("wage", 0))) * 12.0 / 52.0
 
 
 ## 一个岗位每人每月的工资，按这家店定的水平
@@ -682,17 +681,15 @@ func receivable_total(h: Dictionary) -> float:
 
 func net_worth() -> float:
 	var t := float(s.co.cash) + assets_value() - debt() + receivable_total(s.co)
-	for h in own():
-		t += receivable_total(h) + (building_value(h) if h.owned else float(held(h))) - float(h.wages_due) - float(h.util_due)
 	for h in mine():
-		t += float(h.fee_due)
+		t += receivable_total(h) + (building_value(h) if h.owned else float(held(h))) - float(h.wages_due) - float(h.util_due)
 	return t
 
 
 ## 转让费：每家店过去 13 周平均周利润的 26 倍，再按评分打折或加价。不满 13 周按不满的周数打折。
 func goodwill() -> float:
 	var t := 0.0
-	for h in own():
+	for h in mine():
 		t += goodwill_of(h)
 	return t
 
@@ -731,7 +728,7 @@ func loan_on(h: Dictionary) -> float:
 ## 转让一家店，别的店继续开
 func transfer(h := player()) -> bool:
 	var got := transfer_value(h)
-	if h.managed or sell_blocker(h) != "" or own().size() < 2 or float(s.co.cash) + got < 0.0:
+	if sell_blocker(h) != "" or mine().size() < 2 or float(s.co.cash) + got < 0.0:
 		return false
 	var id := int(h.id)
 	s.co.loans = s.co.loans.filter(func(x): return int(x.get("hotel", -1)) != id)
@@ -745,10 +742,9 @@ func transfer(h := player()) -> bool:
 ## 店没了：没到账的企业账款留给公司，这家店的突发事件作废
 func _remove_hotel(h: Dictionary) -> void:
 	var id := int(h.id)
-	if not h.managed:
-		s.co.receivables.append_array(h.receivables)
-		_add_week(s.co.mo, month_now(h))  # 这个月已经赚的或亏的，还算公司的
-		s.co.gone.append({"name": place(h) + "（已转走）", "profit": week_profit(h.mo)})
+	s.co.receivables.append_array(h.receivables)
+	_add_week(s.co.mo, month_now(h))  # 这个月已经赚的或亏的，还算公司的
+	s.co.gone.append({"name": place(h) + "（已转走）", "profit": week_profit(h.mo)})
 	s.hotels = s.hotels.filter(func(x): return int(x.id) != id)
 	s.queue = s.queue.filter(func(e): return int(e.get("hotel", -1)) != id)
 	if int(s.event.get("hotel", -1)) == id:
@@ -854,7 +850,7 @@ func credit_line(months := TERM_MONTHS) -> int:
 	var by_profit := maxf(0.0, operating_week() * 52.0) * (0.7 + float(s.credit) / 100.0)
 	var room := by_profit - debt()
 	var homes := 0.0
-	for h in own():
+	for h in mine():
 		homes += building_value(h) if h.owned else 0.0
 	room = maxf(room, homes * MORTGAGE_LTV - debt()) if homes > 0.0 else room
 	# 银行也会算还款能力，不会借到一借就违约
@@ -914,8 +910,6 @@ func can_buy(h := player(), part := 1.0, months := MORTGAGE_MONTHS) -> bool:
 
 ## 为什么现在不能买；空字符串表示可以。part 是按市价的几成成交
 func buy_blocker(h := player(), part := 1.0, months := MORTGAGE_MONTHS) -> String:
-	if h.managed:
-		return "这是业主的楼"
 	if h.owned:
 		return "已经是你的楼"
 	if not h.build.is_empty():
@@ -948,7 +942,7 @@ func buy_building(months := MORTGAGE_MONTHS, h := player(), part := 1.0) -> bool
 func next_lease(h := player()) -> Dictionary:
 	var lot: Dictionary = LOTS[h.lot]
 	var up := int(h.wings) >= int(h.floors)
-	if h.managed or h.owned or (up and int(h.floors) >= int(lot.max_floors)):
+	if h.owned or (up and int(h.floors) >= int(lot.max_floors)):
 		return {}
 	var rooms := per_floor(h) if up else wing_rooms(lot)
 	var space := rooms + (1 if up and h.lift and not lot.get("lift", false) else 0)  # 电梯井占的那间也要付租金
@@ -965,8 +959,6 @@ func next_lease(h := player()) -> Dictionary:
 
 ## 为什么现在不能多租；空字符串表示可以
 func lease_blocker(h := player()) -> String:
-	if h.managed:
-		return "这是业主的楼"
 	if h.owned:
 		return "这是自己的楼，可以直接加盖"
 	var x := next_lease(h)
@@ -1046,8 +1038,6 @@ func floor_cost(h: Dictionary) -> int:
 ## 为什么现在不能加盖；空字符串表示可以
 func floor_blocker() -> String:
 	var h := player()
-	if h.managed:
-		return "这是业主的楼"
 	if not h.owned:
 		return "租来的楼不能加盖，要先买下来"
 	if not h.build.is_empty() or int(h.lift_days) > 0 or int(h.reno) > 0:
@@ -1082,8 +1072,6 @@ func lift_blocker() -> String:
 	var h := player()
 	if h.lift:
 		return "已经有电梯"
-	if h.managed:
-		return "这是业主的楼"
 	if int(h.lift_days) > 0 or int(h.reno) > 0 or (not h.build.is_empty() and h.build.stage != "wait_lift"):
 		return "正在施工，完工后才能再动工"
 	if int(wallet(h).cash) < LIFT_COST:
@@ -1406,7 +1394,7 @@ static func lot_pull(h: Dictionary, seg: String) -> float:
 	return place_of(h, seg)
 
 
-## 这家店的地段条件：level 能卖多贵，cap 房价上限，business 和 family 客源。
+## 这家店的地段条件：level 能卖多贵，cap 建议最高价，business 和 family 客源。
 ## 网红店的客人专门冲着酒店来，“差”和“普通”地段至少按“好”地段的平均水平算；过气就变回原样
 static func place_of(h: Dictionary, key: String) -> float:
 	return maxf(float(LOTS[h.lot][key]), good_place(h, key)) if famous_place(h) else float(LOTS[h.lot][key])
@@ -1428,9 +1416,9 @@ func _utility(h: Dictionary, seg: String, price: float, hot: bool) -> float:
 	var level := class_price(h) * float(town(h).price) / PRICE_BASE
 	u -= (price / level - 255.0) / PRICE_SCALE[seg]
 	u += (float(h.cond) - 70.0) / 100.0
-	# 地段的房价上限：再高就几乎没人来，和房间好坏无关。有活动时上限会高一些
+	# 地段的建议最高价：再贵客人会少得更快，但没有硬上限。有活动时能卖得更贵
 	var cap := cap_of(h) * (1.3 if hot else 1.0)
-	u -= maxf(0.0, price - cap) / (15.0 * level)
+	u -= maxf(0.0, price - cap) / (OVER_CAP * level)
 	if has_stairs_problem(h):
 		u -= (0.35 if seg == "family" else 0.12) * (int(h.floors) - 2)
 	u += OTA_PULL[h.policy.ota] + MEMBER_PULL[h.policy.member] * float(h.direct) / maxf(0.01, MEMBER_SHARE[h.policy.member])
@@ -1439,6 +1427,7 @@ func _utility(h: Dictionary, seg: String, price: float, hot: bool) -> float:
 	u += float(TIERS[h.grade][seg])
 	u += float(STARS.get(int(h.star), {}).get("pull", 0.0))
 	u += (log(1.0 + lure(h)) if below_simple(h) else FAME_PULL * float(h.fame) / 100.0) + (VIRAL_PULL if h.viral else 0.0)
+	u += effect_sum(h, "pull")
 	# 房间多的酒店更容易被看到，但增长比房间数慢
 	u += 0.8 * log(float(h.rooms) / float(LOTS[h.lot].rooms))
 	return u
@@ -1458,7 +1447,7 @@ func is_weekend(day: int) -> bool:
 ## 预测某天的入住率。带误差，越远越不准；同一天看到的预测不会乱跳。
 ## 不给 price 就按定好的房价算，自动涨降价看的是这个；给了就按这个房价算
 func forecast(h: Dictionary, day: int, price := 0) -> Dictionary:
-	var base: float = price if price > 0 else (h.policy.weekend if is_weekend(day) else h.policy.weekday)
+	var base: float = price if price > 0 else set_price(h, day)
 	var r := _rng(day, 60)
 	var ahead: int = maxi(0, day - int(s.day))
 	var spread := 0.06 + 0.015 * ahead
@@ -1475,15 +1464,20 @@ func forecast(h: Dictionary, day: int, price := 0) -> Dictionary:
 				total += draw_of(o) * exp(_utility(o, seg, op, is_hot(day)))
 		expected += demand_mean(day, seg) * wide * pull / total * (1.0 - NO_SHOW[seg])
 	var luck := sqrt(expected) / float(sellable(h))  # 散客人数每天忽多忽少，店越小差得越多
-	expected += corp_rooms(h, day)
-	var occ := expected / float(sellable(h)) * (1.0 + r.randfn(0.0, spread))
+	var corp := corp_rooms(h, day)
+	var held := held_on(h, day, sellable(h) - corp)
+	if int(held.held) > 0:  # 整批订走以后，散客只能住剩下的
+		expected = minf(expected, sellable(h) - corp - int(held.held))
+	expected += corp
+	var sure := (int(held.business.rooms) + int(held.family.rooms)) / float(sellable(h))  # 这些一定会来，没有误差
+	var occ := expected / float(sellable(h)) * (1.0 + r.randfn(0.0, spread)) + sure
 	var off := 1.6 * sqrt(spread * spread + luck * luck)
 	return {"occ": clampf(occ, 0.0, 1.3), "low": clampf(occ - off, 0.0, 1.0), "high": clampf(occ + off, 0.0, 1.0)}
 
 
 ## 经营规则：按当天早上的预测自动涨价或降价
 func price_on(h: Dictionary, day: int) -> int:
-	var base: float = h.policy.weekend if is_weekend(day) else h.policy.weekday
+	var base := set_price(h, day)
 	var occ: float = forecast(h, day).occ
 	if occ > 0.85:
 		base *= 1.0 + int(h.policy.surge) / 100.0
@@ -1865,9 +1859,7 @@ func _check_bonds() -> void:
 
 ## 可以把这个岗位的人调去哪几家店：自己的、还没满员的
 func transfer_targets(role: String, h := player()) -> Array:
-	if h.managed:
-		return []
-	return own().filter(func(o): return not is_same(o, h) and staff(role, o) + hiring(role, o) < int(STAFF_MAX[role]))
+	return mine().filter(func(o): return not is_same(o, h) and staff(role, o) + hiring(role, o) < int(STAFF_MAX[role]))
 
 
 ## 把一个员工调去自己的另一家店，当天生效，不花钱
@@ -1918,6 +1910,7 @@ func _shut(h: Dictionary) -> void:
 		w.supplies -= float(t.supplies) * part
 		w.direct -= float(t.direct) * part
 		w.corp -= mini(corp, int(w.corp))
+		w.group -= int(round(int(t.group) * part))
 		w.nights -= gone
 		w.business -= n.business
 		w.family -= n.family
@@ -2027,7 +2020,7 @@ static func chaos_tier(level: float) -> Dictionary:
 
 ## 这家店没有店长，又轮不到前台自己看店
 static func unmanaged(h: Dictionary) -> bool:
-	return h.player and not h.managed and h.mgr.is_empty() and needs_manager(h)
+	return h.player and h.mgr.is_empty() and needs_manager(h)
 
 
 ## 这家店现在受的影响；有店长的店和廉价店不受影响
@@ -2183,8 +2176,6 @@ static func ad_gain(h: Dictionary, k: String) -> float:
 
 ## 为什么现在不能做这种推广；空字符串表示可以
 func ad_blocker(h: Dictionary, k: String) -> String:
-	if h.managed:
-		return "业主的店，推广由业主决定"
 	if h.bare:
 		return "装修完才有照片可拍"
 	if has_job("ad_" + k, h):
@@ -2230,7 +2221,7 @@ func _fame_day(h: Dictionary) -> void:
 		h.viral = false
 		h.fame_weeks = 0
 		_note(_tag(h) + "过气了，不再是网红店")
-		s.news.append(_tag(h) + "过气了。合理房价回到 ¥%d，上限 ¥%d，记得改房价。" % [int(fair_price(h)), int(cap_of(h))])
+		s.news.append(_tag(h) + "过气了。合理房价回到 ¥%d，建议最高 ¥%d，记得改房价。" % [int(fair_price(h)), int(cap_of(h))])
 
 
 ## 每周看一次够不够当网红店
@@ -2241,7 +2232,7 @@ func _fame_week(h: Dictionary) -> void:
 	if int(h.fame_weeks) >= VIRAL_WEEKS:
 		h.viral = true
 		_note(_tag(h) + "成了网红店")
-		s.news.append(_tag(h) + "成了网红店！客人变多，合理房价涨到 ¥%d，上限 ¥%d，记得改房价。" % [int(fair_price(h)), int(cap_of(h))])
+		s.news.append(_tag(h) + "成了网红店！客人变多，合理房价涨到 ¥%d，建议最高 ¥%d，记得改房价。" % [int(fair_price(h)), int(cap_of(h))])
 
 
 # ---------- 计时任务 ----------
@@ -2488,7 +2479,7 @@ static func style_blocker(h: Dictionary, style: String) -> String:
 ## 翻修分两批做，工期内一半房间停售。施工中不能再次开始。
 ## reopen 是重新开店的新店名：完工那天换招牌、清空评价。空着就沿用旧店
 func renovate(h := player(), style := "", reopen := "") -> bool:
-	if h.managed or int(h.reno) > 0 or int(h.lift_days) > 0 or not h.build.is_empty() or (style != "" and style_blocker(h, style) != ""):
+	if int(h.reno) > 0 or int(h.lift_days) > 0 or not h.build.is_empty() or (style != "" and style_blocker(h, style) != ""):
 		return false
 	_start_reno(h, style)
 	h.reopen = reopen.strip_edges() if style != "" else ""
@@ -2507,7 +2498,7 @@ func _start_reno(h: Dictionary, style := "") -> void:
 ## 给选中的房间装设备。已经装好的房间不会重复装。装的时候不影响营业
 func install(k: String, rooms: Array, h := player()) -> bool:
 	var todo: Array = rooms.filter(func(i): return not gear_rooms(h, k).has(i) and int(i) < int(h.rooms))
-	if h.managed or todo.is_empty() or has_job("gear", h) or live_cash(h) < gear_cost(k, todo.size()):
+	if todo.is_empty() or has_job("gear", h) or live_cash(h) < gear_cost(k, todo.size()):
 		return false
 	_pay(h, gear_cost(k, todo.size()))
 	_job(h, "gear", "%d 间房装%s" % [todo.size(), GEAR[k].name], int(ceil(todo.size() / float(GEAR_ROOMS_A_DAY))), k)
@@ -2586,8 +2577,6 @@ func fac_sum(h: Dictionary, key: String) -> float:
 
 ## 为什么现在不能修；空字符串表示可以
 func fac_blocker(h: Dictionary, k: String, level: String) -> String:
-	if h.managed:
-		return "楼是业主的，由业主决定"
 	if h.bare or below_simple(h):
 		return "简装以上的店才能加设施"
 	if not level in fac_levels(h):
@@ -2638,7 +2627,7 @@ func fix_kiosk(h := player()) -> bool:
 
 ## 买一台自助机，或者换一台新的
 func buy_kiosk(h := player()) -> bool:
-	if (h.kiosk and float(h.kiosk_wear) < 1.0 and not h.kiosk_broken) or h.managed or has_job("kiosk", h) or live_cash(h) < KIOSK_COST:
+	if (h.kiosk and float(h.kiosk_wear) < 1.0 and not h.kiosk_broken) or has_job("kiosk", h) or live_cash(h) < KIOSK_COST:
 		return false
 	_pay(h, KIOSK_COST)
 	_job(h, "kiosk", "装自助入住机", KIOSK_DAYS)
@@ -2809,8 +2798,10 @@ func _simulate_day() -> void:
 	for h in s.hotels:
 		prices.append(price_on(h, day))
 		var corp := mini(corp_rooms(h, day), sellable(h)) if h.open else 0
-		caps.append(sellable(h) + int(h.policy.overbook) - corp)
-		booked.append({"business": 0, "family": 0, "corp": corp})
+		var held := held_on(h, day, sellable(h) - corp if h.open else 0)
+		var left := sellable(h) - corp - int(held.held)
+		caps.append(left + (int(h.policy.overbook) if left > 0 else 0))  # 整家包出去就不再接散客
+		booked.append({"business": 0, "family": 0, "corp": corp, "held": held})
 
 	# 1. 客人选酒店：按吸引力的概率选，不是最高分拿走全部
 	var wide := reach()
@@ -2850,10 +2841,9 @@ func _simulate_day() -> void:
 			_mood_day(h, day)
 			_star_day(h, day)
 			_landlord_day(h, day)
-			_managed_day(h, day)
+			_luck_day(h, day)
 	_maybe_deal(day)
 	_maybe_corp(day)
-	_maybe_managed(day)
 	_chaos_week(day)
 	_check_bonds()
 	_bond_day(day)
@@ -2906,6 +2896,8 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 			else:
 				arrive[seg] += 1
 	arrive.business += int(booked.corp)  # 协议客户都会来
+	for seg in SEGMENTS:
+		arrive[seg] += int(booked.held[seg].rooms)
 	var arrivals: int = arrive.business + arrive.family
 
 	# 清洁：昨晚住过的房要在 14 点前打扫完
@@ -2939,21 +2931,27 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 
 	# 收入和变动成本
 	var corp := mini(int(booked.corp), int(stay.business))
-	var walkin := housed - corp
+	var group := {"business": mini(int(booked.held.business.rooms), int(stay.business) - corp), "family": mini(int(booked.held.family.rooms), int(stay.family))}
+	var group_money := 0.0  # 剧组和旅行团当天付清，不抽佣金
+	for seg in SEGMENTS:
+		group_money += float(booked.held[seg].money) * int(group[seg]) / maxf(1.0, int(booked.held[seg].rooms))
+	var grouped: int = group.business + group.family
+	var walkin := housed - corp - grouped
 	var direct := float(h.direct)
 	var corp_money := corp * corp_price(h)
 	var rate: float = OTA_FEE[h.policy.ota] * (1.0 - WALK_IN if cheap(h) else 1.0)
 	var off: float = direct * MEMBER_OFF[h.policy.member]
 	var kept := 1.0 - off - (1.0 - direct) * rate  # 散客付的钱，扣掉佣金和会员折扣后剩几成
 	var fee := float(walkin * price) * (1.0 - direct) * rate
-	var revenue := float(walkin * price) * (1.0 - off) + corp_money
-	var credit: float = (stay.business - corp) * price * CREDIT_SHARE * kept + corp_money
+	var revenue := float(walkin * price) * (1.0 - off) + corp_money + group_money
+	var credit: float = (stay.business - corp - group.business) * price * CREDIT_SHARE * kept + corp_money
 	var waste := waste_of(h)
 	var supply := int(round(supply_of(h) * waste + fac_sum(h, "night")))
 	wallet(h).cash = int(round(float(wallet(h).cash) + revenue - fee - credit - housed * supply))
 	w.corp += corp
+	w.group += grouped
 	w.direct += walkin * direct
-	h.today = {"housed": housed, "revenue": revenue, "fee": fee, "supplies": housed * supply, "credit": credit, "direct": walkin * direct}  # 当天关门时要退掉一部分
+	h.today = {"housed": housed, "revenue": revenue, "fee": fee, "supplies": housed * supply, "credit": credit, "direct": walkin * direct, "group": grouped}  # 当天关门时要退掉一部分
 	if credit > 0.0:
 		h.receivables.append([day + CREDIT_DAYS, credit])
 	w.revenue += revenue
@@ -2989,11 +2987,6 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	if h.owned:
 		h.util_due += site
 	h.op_today = revenue - fee - housed * supply - wages - util - maint - fixed - site - (LIFT_WEEK / 7.0 if h.lift else 0.0) - promo
-	if h.managed:
-		var ours := revenue * float(h.deal.base) + maxf(0.0, float(h.op_today)) * float(h.deal.bonus)
-		h.fee_due += ours
-		w.fixed += ours
-		h.op_today -= ours
 	var want: float = MEMBER_SHARE[h.policy.member] * clampf(0.7 + (rating(h) - 3.8) * 0.75, 0.4, 1.2)
 	h.direct = clampf(direct + clampf(want - direct, -0.004, 0.003), 0.0, 0.5)
 	var age := day - int(h.opened) + 1
@@ -3019,7 +3012,7 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 	h.receivables = keep
 
 	# 设施老化
-	if h.kiosk and h.open and not h.managed:  # 代管的店，机器归业主修
+	if h.kiosk and h.open:
 		h.kiosk_wear = minf(100.0, float(h.kiosk_wear) + KIOSK_WEAR + KIOSK_WEAR_GUEST * housed)
 	if h.lift:
 		h.lift_wear = minf(100.0, float(h.lift_wear) + 0.16)
@@ -3033,10 +3026,10 @@ func _hotel_day(h: Dictionary, day: int, price: int, booked: Dictionary, r: Rand
 		h.broken_days += 1
 
 	# 评价
-	_reviews(h, day, price, stay, late, r)
+	_reviews(h, day, price, {"business": stay.business - group.business, "family": stay.family - group.family}, late, r)
 
 	if h.player:
-		_plan_rooms(h, day, dirty, cleaned, on_time, stay, price * kept, corp, supply)
+		_plan_rooms(h, day, dirty, cleaned, on_time, stay, price * kept, corp, supply, group, group_money / maxf(1.0, grouped))
 		_balance_flow(h, int(wallet(h).cash) - cash_before)
 	h.dirty = (dirty - cleaned) + housed
 	h.occupied = housed
@@ -3051,14 +3044,8 @@ func _company_day(day: int) -> void:
 	var c: Dictionary = s.co
 	c.flow = []
 	var op := 0.0
-	for h in own():
-		op += float(h.op_today)
 	for h in mine():
-		if h.managed:
-			var due := float(h.fee_due) - float(h.deal.get("booked", 0.0))
-			h.deal.booked = float(h.fee_due)
-			op += due
-			c.wk.fees += due
+		op += float(h.op_today)
 	for x in c.loans:
 		c.wk.interest += float(x.left) * float(x.rate) / 365.0
 	c.op_days.append(op)
@@ -3098,7 +3085,7 @@ func _balance_flow(h: Dictionary, delta: int) -> void:
 
 
 ## 给每间房安排今天的退房、打扫和入住时刻。只用于展示，不影响经营结果。
-func _plan_rooms(h: Dictionary, day: int, dirty: int, cleaned: int, on_time: int, stay: Dictionary, price: float, corp: int, supply: int) -> void:
+func _plan_rooms(h: Dictionary, day: int, dirty: int, cleaned: int, on_time: int, stay: Dictionary, price: float, corp: int, supply: int, group: Dictionary, group_price: float) -> void:
 	var r := _rng(day, 30)
 	var rooms := int(h.rooms)
 	var open_rooms := sellable(h)
@@ -3155,7 +3142,10 @@ func _plan_rooms(h: Dictionary, day: int, dirty: int, cleaned: int, on_time: int
 		b["in"] = maxf(float(guests[k][0]), float(b.clean) + 0.01)
 		b.seg = guests[k][1]
 		var net := price * (1.0 - (CREDIT_SHARE if b.seg == "business" else 0.0)) - supply
-		if b.seg == "business" and corp > 0:  # 协议客户 30 天后才付钱
+		if int(group[b.seg]) > 0:
+			group[b.seg] -= 1
+			net = group_price - supply
+		elif b.seg == "business" and corp > 0:  # 协议客户 30 天后才付钱
 			corp -= 1
 			net = -supply
 		h.flow.append({"t": b["in"], "cash": net, "text": "", "room": ready[k]})
@@ -3174,10 +3164,8 @@ func live_cash(h := player()) -> float:
 
 ## 今天会影响这个钱包的所有收支
 func flows(h := player()) -> Array:
-	if h.get("managed", false):
-		return [h.flow]
 	var out: Array = [s.co.flow]
-	for o in own():
+	for o in mine():
 		out.append(o.flow)
 	return out
 
@@ -3258,6 +3246,10 @@ func _reviews(h: Dictionary, day: int, price: int, stay: Dictionary, late: int, 
 			if has_stairs_problem(h) and r.randf() < 1.0 - 2.0 / int(h.floors):
 				score -= 0.7 if seg == "family" else 0.3
 				gripes.append("stairs")
+			score += effect_sum(h, "score")
+			for x in h.effects:
+				if x.has("gripe") and r.randf() < 0.3:
+					gripes.push_front(x.gripe)
 			if tricked:  # 推广多带来的客人觉得上当，不管住得怎样都打一星；本来就会来的客人照常打分
 				score = 1.0
 				gripes.push_front("lure")
@@ -3319,13 +3311,22 @@ static func tired(h: Dictionary) -> float:
 	return 0.45 * maxf(0.0, float(h.fatigue) - 40.0) / 60.0
 
 
+## 满房时每间房的去向。客人最晚 22 点到齐，之前弹出来的话，主页的在住人数还没满，要说清楚
+static func full_text(here: int, coming: int, unclean: int, shut: int) -> String:
+	var parts := ["已入住 %d 间" % here]
+	for x in [["还有 %d 间订了没到", coming], ["%d 间没打扫出来", unclean], ["%d 间施工停售", shut]]:
+		if x[1] > 0:
+			parts.append(x[0] % x[1])
+	return "，".join(parts) + "，没有空房。"
+
+
 ## 客人到店没房的原因：超售多接了几个预订，还有几间房没打扫出来
 static func walk_why(oversold: int, unclean: int, messy: String) -> String:
 	var oversell := "超售多接了 %d 个预订" % oversold
 	var mess := "%d 间房没打扫出来：%s" % [unclean, messy]
 	if oversold > 0:
-		return "原因：%s，%s。" % [oversell, "还有 " + mess if unclean > 0 else "订的人都来了。房间都打扫好了"]
-	return "原因：有 %s。和超售无关。" % mess
+		return "原因：%s，%s。" % [oversell, "还有 " + mess if unclean > 0 else "这次没有人爽约。房间都打扫好了"]
+	return "原因：%s。和超售无关。" % mess
 
 
 func _maybe_event(h: Dictionary, day: int, price: int, over: int, r: RandomNumberGenerator, why := "") -> void:
@@ -3360,7 +3361,7 @@ func _maybe_event(h: Dictionary, day: int, price: int, over: int, r: RandomNumbe
 			"text": "%d 层楼只有一部电梯。高层客人得提着行李爬楼。" % h.floors,
 			"options": ["今天加急修（¥7,000）", "等维保公司排期（¥2,500，停 6 天）"],
 		}
-	elif kiosk_works(h) and h.open and not h.managed and (float(h.kiosk_wear) >= 100.0 or roll_kiosk < 0.0008 + maxf(0.0, float(h.kiosk_wear) - 40.0) / 60.0 * 0.008):
+	elif kiosk_works(h) and h.open and (float(h.kiosk_wear) >= 100.0 or roll_kiosk < 0.0008 + maxf(0.0, float(h.kiosk_wear) - 40.0) / 60.0 * 0.008):
 		var dead := float(h.kiosk_wear) >= 100.0
 		h.kiosk_broken = true
 		e = {
@@ -3385,6 +3386,11 @@ func _maybe_event(h: Dictionary, day: int, price: int, over: int, r: RandomNumbe
 		e.title = _tag(h) + e.title
 		e.day = day
 		e.t = {"walk": 21.0, "boiler": 19.0, "lift": 17.0, "kiosk": 18.0, "quit": 22.0}[e.kind] / 24.0
+		if e.kind == "walk":
+			var here: int = h.board.filter(func(b): return float(b["in"]) >= 0.0 and float(b["in"]) <= float(e.t)).size()
+			var coming: int = h.board.filter(func(b): return float(b["in"]) > float(e.t)).size()
+			var shut := int(h.rooms) - sellable(h)
+			e.text = full_text(here, coming, int(h.rooms) - here - coming - shut, shut) + why
 		_push_event(e)
 	else:
 		_apply_choice(h, e, 0 if int(wallet(h).cash) > 15000 else 1)
@@ -3471,12 +3477,12 @@ func _apply_choice(h: Dictionary, e: Dictionary, choice: int) -> void:
 			_answer_landlord(h, e, choice)
 		"corp":
 			_answer_corp(h, e, choice)
-		"manage":
-			_answer_managed(e, choice)
 		"leave", "dirty", "rude":
 			_answer_mood(h, e, choice)
 		"feud":
 			_answer_feud(e, choice)
+		"smear", "hoax", "poach", "war", "report", "film", "road", "storm", "lost", "tour", "blogger", "found":
+			_answer_random(h, e, choice)
 		"short":
 			if choice == 0:
 				_pay(h, HIRE_COST * 2)
@@ -3515,6 +3521,401 @@ func _short_staffed(h: Dictionary, role := "cleaners") -> void:
 		_push_event(e)
 	else:
 		_apply_choice(h, e, 0)
+
+
+# ---------- 随机事件：对手恶意竞争，和其他突发的事 ----------
+
+## 每家营业中的店每天各抽一次，只看运气，没有别的条件
+func _luck_day(h: Dictionary, day: int) -> void:
+	h.effects = h.effects.filter(func(x): return int(x.until) >= int(s.day))
+	h.blocks = h.blocks.filter(func(b): return int(b.until) >= int(s.day))
+	if not h.open:
+		return
+	var r := _rng(day, 3000 + int(h.id))
+	var rolls := [r.randf(), r.randf()]
+	if rolls[0] < SABOTAGE_ODDS:
+		_random_event(h, SABOTAGE[r.randi() % SABOTAGE.size()], day, r)
+	if rolls[1] < LUCK_ODDS:
+		_random_event(h, LUCK[r.randi() % LUCK.size()], day, r)
+
+
+## 是谁在使坏。现在没有对手的话，就是附近不认识的店
+func _foe() -> String:
+	return str(rival().get("name", "附近一家酒店"))
+
+
+func _random_event(h: Dictionary, kind: String, day: int, r: RandomNumberGenerator) -> void:
+	var price := price_on(h, day)
+	var rooms := sellable(h)
+	var o := rival()
+	var e := {"kind": kind, "day": day, "price": price}
+	match kind:
+		"smear":
+			var n := r.randi_range(6, 12)
+			_fake_reviews(h, day, n, r)
+			if not o.is_empty():
+				_pay(o, SMEAR_COST)
+			e.merge({"count": n, "title": "一天多了 %d 条一星差评" % n,
+				"text": "账号都很新，内容空泛，不像住过的客人。多半是%s雇人刷的。" % _foe(),
+				"options": ["取证申诉（¥%s，多半能删掉）" % money(APPEAL_COST), "公开回复，说明情况（影响减半）", "不管"], "need": [APPEAL_COST, 0, 0]})
+		"hoax":
+			var n := maxi(2, int(round(rooms * r.randf_range(0.3, 0.5))))
+			var come := 0
+			for i in n:
+				come += 1 if r.randf() < HOAX_REAL else 0
+			e.merge({"count": n, "come": come, "title": "突然来了 %d 个可疑的预订" % n,
+				"text": "都订接下来两晚，到店才付钱，随时能取消。电话也打不通，多半是%s在占你的房。" % _foe(),
+				"options": ["要求先付订金（假的会取消，也会吓走少数真客人）", "照样卖这些房，赌他们不来（来了就没房）", "给他们留房（不来就空着）"]})
+		"poach":
+			var list := people_of(h)
+			if list.is_empty():
+				return
+			var p: Dictionary = list[r.randi() % list.size()]
+			var role: String = find_person(int(p.id)).role
+			var more := int(snappedf(wage_of(h, role) * r.randf_range(POACH_RAISE[0], POACH_RAISE[1]), 50.0))
+			var odds := poach_odds(float(p.mood))
+			e.merge({"who": int(p.id), "role": role, "more": more, "odds": odds, "auto": 1, "title": "%s想挖走%s%s" % [_foe(), ROLE_NAME[role], p.name],
+				"text": "对方每月多给 ¥%s。%s的心情 %d，被挖走的可能约 %d%%。心情越好，越不会走。" % [money(more), p.name, int(p.mood), int(round(odds * 100))],
+				"options": ["每月也加 ¥%s（可能降到 %d%%）" % [money(more), int(round(odds * POACH_KEEP["raise"] * 100))],
+					"给一次奖金 ¥%s（可能降到 %d%%）" % [money(KEEP_BONUS), int(round(odds * POACH_KEEP.bonus * 100))], "不管，看%s自己" % p.name],
+				"need": [0, KEEP_BONUS, 0]})
+		"war":
+			var gift := int(snappedf(rooms * WAR_DAYS * WAR_GIFT * 0.7, 100.0))
+			var text := "附近一家酒店在亏本卖房，抢你的客人。"
+			if o.is_empty():
+				_effect(h, {"kind": "war", "name": "附近酒店打价格战", "until": day + WAR_DAYS, "pull": WAR_PULL})
+			else:
+				var was := int(o.policy.weekday)
+				o.war = day + WAR_DAYS
+				for k in ["weekday", "weekend"]:
+					o.policy[k] = mini(int(o.policy[k]), int(round(fair_price(o) * WAR_PRICE)))
+				text = "%s平日房价从 ¥%d 降到 ¥%d，亏本抢客人。" % [o.name, was, o.policy.weekday] if int(o.policy.weekday) < was else "%s还在亏本卖，每间 ¥%d。" % [o.name, was]
+			e.merge({"cost": gift, "skip": 1, "auto": 1, "title": "%s打起价格战" % _foe(), "text": text + "大约撑 %d 周。" % (WAR_DAYS / 7),
+				"options": ["跟着降价 15%（到时自动恢复）", "不降，等它撑不住", "给客人多送早餐和水果（¥%s）" % money(gift)], "need": [0, 0, gift]})
+		"report":
+			var odds := inspect_odds(h)
+			var fix := int(snappedf(300 + rooms * 80, 100.0))
+			var fine := _report_fine(h)
+			e.merge({"odds": odds, "cost": fix, "fine": fine, "skip": 1, "title": "有人举报你的酒店不卫生",
+				"text": "多半是%s干的。明天有人来检查。房间成新 %d，员工疲劳 %d，查出问题的可能约 %d%%，要罚 ¥%s。" % [_foe(), int(h.cond), int(h.fatigue), int(round(odds * 100)), money(fine)],
+				"options": ["今天全店整改（¥%s，一定能过）" % money(fix), "直接迎检"], "need": [fix, 0]})
+		"film":
+			var each := int(snappedf(price * r.randf_range(0.9, 1.5), 5.0))
+			var from := _free_from(h, day + 1, FILM_NIGHTS)
+			var comp := int(snappedf(float(forecast(h, from).occ) * rooms * price * 0.5, 100.0))
+			e.merge({"each": each, "from": from, "cost": comp, "title": "剧组想包下整家店 %d 天" % FILM_NIGHTS,
+				"text": "%s，%d 间全包，每间每晚 ¥%d，一共 ¥%s。已经订房的客人要赔 ¥%s，拍完房间会旧一些。" % [_when(from, day), rooms, each, money(each * rooms * FILM_NIGHTS), money(comp)],
+				"options": ["接（先赔客人 ¥%s）" % money(comp), "不接"], "need": [comp, 0]})
+		"road":
+			var part := 1.0 - 0.5 * gear_share(h, "quiet")
+			_effect(h, {"kind": "road", "name": "门口修路", "until": day + ROAD_DAYS, "pull": ROAD_PULL * part, "score": ROAD_SCORE * part, "gripe": "road"})
+			var plugs := int(snappedf(200 + rooms * 20, 50.0))
+			e.merge({"cost": plugs, "auto": 1, "title": "门口开始修路，要修 %d 周" % (ROAD_DAYS / 7),
+				"text": "又吵又难走，客人会变少，评价也会变差。" + ("装了隔音窗，影响小一些。" if part < 1.0 else "装隔音窗的店影响小一半。"),
+				"options": ["降价 10%，再送耳塞（¥" + money(plugs) + "）", "找施工方要补偿（不一定给）" if h.owned else "找房东减租（不一定肯）", "硬扛"], "need": [plugs, 0, 0]})
+		"storm":
+			var name := "台风" if month_of(day) in CITIES[s.city].storm else "暴雨"
+			var n := mini(rooms, r.randi_range(4, 10))
+			if events_on(day + 1).all(func(x): return x.seg != "all"):
+				s.calendar.append({"name": name, "seg": "all", "mult": 0.55, "start": day + 1, "end": day + 1})
+			var extra := int(n * price * STORM_RAISE)
+			e.merge({"count": n, "extra": extra, "skip": 0, "t": 17.0 / 24.0, "title": "%s来了，%d 批客人走不了" % [name, n],
+				"text": "航班和火车都停了，他们明晚想住你这里。现在每间 ¥%d。" % price,
+				"options": ["原价收留（会有好评）", "涨价一半（最多多赚 ¥%s，被查到要重罚）" % money(extra), "老人孩子免费，其他人原价（好评更多）"]})
+		"lost":
+			var value := int(snappedf(r.randf_range(300.0, 3000.0), 50.0))
+			e.merge({"value": value, "auto": 1, "title": "客人说在房间里丢了东西", "text": "说是丢了 ¥%s 的东西，要你负责。" % money(value),
+				"options": ["直接赔 ¥%s" % money(value), "先查监控（可能是误会，也可能真是店里的错）", "不理（会有差评）"], "need": [value, 0, 0]})
+		"tour":
+			var n := clampi(rooms / 2, 1, TOUR_ROOMS)
+			var nights := r.randi_range(1, 2)
+			var from := _free_from(h, day + r.randi_range(2, 7), nights)
+			var low := int(snappedf(price * TOUR_OFF, 5.0))
+			e.merge({"count": n, "nights": nights, "from": from, "low": low, "title": "旅行团临时要 %d 间房" % n,
+				"text": "%s，住 %d 晚。当天付清，不抽佣金。" % [_when(from, day), nights],
+				"options": ["接，每间 ¥%d（打八折）" % low, "要原价 ¥%d（一半可能谈崩）" % price, "不接"]})
+		"blogger":
+			var weak := below_simple(h) or float(h.cond) < 60.0
+			e.merge({"weak": weak, "auto": 1 if weak else 0, "title": "有博主想免费住一晚",
+				"text": "说会发笔记帮你宣传。" + ("但你的店又旧又简单，拍出来多半会被吐槽。" if weak else "你的店拍出来应该不错。"),
+				"options": ["答应（少卖一间，约 ¥%d）" % price, "拒绝（可能被发帖抱怨）"]})
+		"found":
+			var list := people_of(h)
+			if list.is_empty():
+				return
+			var p: Dictionary = list[r.randi() % list.size()]
+			var role: String = find_person(int(p.id)).role
+			e.merge({"who": int(p.id), "title": "%s%s捡到 ¥%s，还给了客人" % [ROLE_NAME[role], p.name, money(r.randi_range(2, 20) * 1000)],
+				"text": "客人很感动，写了一条五星好评。",
+				"options": ["奖励 ¥%d，全店表扬" % FOUND_BONUS, "口头表扬"], "need": [FOUND_BONUS, 0]})
+			_add_reviews(h, day, 5.0, 1)
+			_quote(h, day, SEGMENTS[r.randi() % SEGMENTS.size()], 5, [], r, false, ROLE_NAME[role] + str(p.name))
+	e.merge({"t": 11.0 / 24.0})
+	_mood_event(h, e)
+
+
+func _answer_random(h: Dictionary, e: Dictionary, choice: int) -> void:
+	var r := _rng(int(e.day), 4000 + int(h.id))
+	var roll := r.randf()
+	var today := maxi(int(s.day), int(e.day) + 1)  # 店长当天就处理，也从明天开始算
+	var tag := _tag(h)
+	match e.kind:
+		"smear":
+			if choice == 0:
+				_pay(h, APPEAL_COST)
+				var ok := roll < APPEAL_ODDS
+				if ok:
+					_drop_fakes(h, int(e.day), int(e.count))
+				s.news.append(tag + ("申诉成功，%d 条假差评都删了。" % e.count if ok else "平台没有认定，差评还在。"))
+			elif choice == 1:
+				_drop_fakes(h, int(e.day), int(ceil(int(e.count) / 2.0)))
+			_catch(h, r, CAUGHT_APPEAL if choice == 0 else CAUGHT_ODDS)
+		"hoax":
+			var until := today + HOAX_NIGHTS - 1
+			if choice == 0:
+				_effect(h, {"kind": "hoax", "name": "要求先付订金", "until": until, "pull": -0.1})
+				s.news.append(tag + "要求付订金以后，可疑的预订都取消了。")
+			else:  # 照样卖：不留房，真来的几位可能没房；留房：空着等
+				h.blocks.append({"kind": "hoax", "name": "可疑的预订", "from": today, "until": until, "rooms": 0 if choice == 1 else int(e.count), "come": int(e.come), "price": int(e.price)})
+			_catch(h, r, CAUGHT_ODDS)
+		"poach":
+			_answer_poach(h, e, choice, roll)
+		"war":
+			if choice == 0:
+				_effect(h, {"kind": "cut", "name": "跟着降价 15%", "until": int(e.day) + WAR_DAYS, "price": 0.85})
+			elif choice == 2:
+				_pay(h, e.cost)
+				_effect(h, {"kind": "gift", "name": "多送早餐和水果", "until": int(e.day) + WAR_DAYS, "pull": 0.15, "score": 0.08})
+		"report":
+			if choice == 0:
+				_pay(h, e.cost)
+			if choice != 0 and roll < float(e.odds):
+				_pay(h, e.fine)
+				h.fined = today
+				s.news.append(tag + "检查没通过，罚了 ¥%s。一年里再犯会罚得更重。" % money(e.fine))
+				_note(tag + "被举报，检查没通过，罚款 ¥%s" % money(e.fine))
+			else:
+				var o := rival()
+				if not o.is_empty():
+					_add_reviews(o, today, 3.0, 3)
+				s.news.append(tag + "检查通过了。大家都知道是%s乱举报，它的评分掉了。" % _foe())
+		"film":
+			if choice == 0:
+				_pay(h, e.cost)
+				var from := _free_from(h, maxi(int(e.from), today), FILM_NIGHTS)
+				h.blocks.append({"kind": "film", "name": "剧组包场", "from": from, "until": from + FILM_NIGHTS - 1, "rooms": int(h.rooms), "come": int(h.rooms), "price": int(e.each)})
+				h.cond = maxf(20.0, float(h.cond) - 2.5)
+				h.wear = minf(100.0, float(h.wear) + 3.0)
+				_note(tag + "剧组包场 %d 天" % FILM_NIGHTS)
+		"road":
+			for x in h.effects:
+				if x.kind == "road" and choice == 0:
+					x.merge({"price": 0.9, "score": float(x.score) * 0.5}, true)
+			if choice == 0:
+				_pay(h, e.cost)
+			elif choice == 1:
+				var back := int(snappedf(rent_week(h) * ROAD_DAYS / 7.0 * ROAD_RELIEF, 100.0))
+				if roll < 0.5 and back > 0:
+					_pay(h, -back)
+				s.news.append(tag + ("谈成了，%s退了 ¥%s。" % ["施工方" if h.owned else "房东", money(back)] if roll < 0.5 and back > 0 else "对方没答应。"))
+		"storm":
+			var n := int(e.count)
+			var free := int(ceil(n / 3.0)) if choice == 2 else 0
+			var each := float(e.price) * (1.0 + STORM_RAISE if choice == 1 else float(n - free) / n)
+			h.blocks.append({"kind": "storm", "name": "走不了的客人", "from": today, "until": today, "rooms": n, "come": n, "price": each})
+			if choice == 1:
+				_add_reviews(h, today, 3.0, 3)
+				if roll < 0.4:
+					var fine := int(float(e.extra) * (1.0 + STORM_FINE))
+					_pay(h, fine)
+					s.news.append(tag + "趁天灾涨价被查，罚了 ¥%s。" % money(fine))
+					_note(tag + "趁天灾涨价，罚款 ¥%s" % money(fine))
+			else:
+				var k := 5 if choice == 2 else 2
+				_add_reviews(h, today, 5.0 * k, k)
+				h.fame = minf(100.0, float(h.fame) + (2.0 if choice == 2 else 0.0))
+		"lost":
+			if choice == 0:
+				_pay(h, e.value)
+				_add_reviews(h, today, 4.0, 1)
+			elif choice == 2:
+				_add_reviews(h, today, 2.0, 2)
+			elif roll < 0.5:
+				_add_reviews(h, today, 5.0, 1)
+				s.news.append(tag + "查清了，东西落在车上，是误会。客人道了歉。")
+			elif roll < 0.8:
+				var part := int(float(e.value) * LOST_SHARE)
+				_pay(h, part)
+				s.news.append(tag + "监控拍到有外人进房，店里也有责任，赔了 ¥%s。" % money(part))
+			else:
+				_add_reviews(h, today, 1.0, 1)
+				s.news.append(tag + "监控看不出结果，客人不满意，留了差评。")
+		"tour":
+			if choice == 1 and roll < 0.5:
+				s.news.append(tag + "旅行团嫌贵，去了别家。")
+			elif choice != 2:
+				var from := _free_from(h, maxi(int(e.from), today), int(e.nights))
+				h.blocks.append({"kind": "tour", "name": "旅行团", "from": from, "until": from + int(e.nights) - 1, "rooms": int(e.count), "come": int(e.count), "price": int(e.low) if choice == 0 else int(e.price)})
+				s.news.append(tag + "旅行团订好了。")
+		"blogger":
+			if choice == 0:
+				_pay(h, e.price)
+				h.fame = clampf(float(h.fame) + ad_gain(h, "blogger") * BLOGGER_FAME, 0.0, 100.0)
+				if e.weak:
+					_add_reviews(h, today, 3.0, 3)
+				s.news.append(tag + ("博主把店吐槽了一顿，人气涨了，差评也多了。" if e.weak else "博主发了笔记，人气到 %d。" % int(h.fame)))
+			elif roll < 0.3:
+				_add_reviews(h, today, 2.0, 2)
+				s.news.append(tag + "博主发帖抱怨你，多了 2 条差评。")
+		"found":
+			var x := find_person(int(e.who))
+			if choice == 0:
+				_pay(h, FOUND_BONUS)
+				_cheer(h, 4.0, "店里奖励了好人好事")
+			if not x.is_empty():
+				_feel(x.who, 10.0 if choice == 0 else 4.0, "做好事被表扬")
+				_mean_mood(h)
+
+
+## 对手来挖人，挖走的可能：心情越差越容易走
+static func poach_odds(mood: float) -> float:
+	return clampf((95.0 - mood) / 75.0, 0.05, 0.95)
+
+
+func _answer_poach(h: Dictionary, e: Dictionary, choice: int, roll: float) -> void:
+	var x := find_person(int(e.who))
+	if x.is_empty() or int(x.hotel.id) != int(h.id):  # 人已经走了或者调走了
+		return
+	var odds := float(e.odds)
+	if choice == 0:
+		odds *= POACH_KEEP["raise"]
+	elif choice == 1:
+		_pay(h, KEEP_BONUS)
+		odds *= POACH_KEEP.bonus
+	if roll < odds:
+		s.news.append(_tag(h) + "%s%s被%s挖走了。" % [ROLE_NAME[x.role], x.who.name, _foe()])
+		_leave(h, x.role, int(e.who), "被挖走")
+		return
+	if choice == 0:
+		x.who["raise"] = int(x.who.get("raise", 0)) + int(e.more)
+		_feel(x.who, 6.0, "涨了工资")
+	elif choice == 1:
+		_feel(x.who, KEEP_MOOD, "拿到了留人奖金")
+	_mean_mood(h)
+	s.news.append(_tag(h) + "%s留下了。" % x.who.name)
+
+
+## 检查查出问题的可能：房间越旧、员工越累越危险
+static func inspect_odds(h: Dictionary) -> float:
+	return clampf(0.05 + maxf(0.0, 75.0 - float(h.cond)) / 50.0 + maxf(0.0, float(h.fatigue) - 40.0) / 150.0, 0.05, 0.9)
+
+
+func _report_fine(h: Dictionary) -> int:
+	return REPORT_FINE[1 if int(h.fined) >= 0 and int(s.day) - int(h.fined) < 364 else 0]
+
+
+## 对手使坏有时会被查出来：赔你钱，自己的评分也掉
+func _catch(h: Dictionary, r: RandomNumberGenerator, odds: float) -> void:
+	if r.randf() >= odds:
+		return
+	var o := rival()
+	_pay(h, -CAUGHT_PAY)
+	if not o.is_empty():
+		_pay(o, CAUGHT_PAY)
+		_add_reviews(o, int(s.day), CAUGHT_REVIEWS, CAUGHT_REVIEWS)
+	s.news.append(_tag(h) + "查出来是%s干的，赔了你 ¥%s，它的评分也掉了。" % [_foe(), money(CAUGHT_PAY)])
+	_note(_tag(h) + "%s使坏被查，赔款 ¥%s" % [_foe(), money(CAUGHT_PAY)])
+
+
+## 假差评一条一条单独记，申诉成功时好删掉
+func _fake_reviews(h: Dictionary, day: int, n: int, r: RandomNumberGenerator) -> void:
+	var at: int = h.reviews.size()
+	while at > 0 and int(h.reviews[at - 1][0]) >= day:  # 放在当天真评价的前面，最后一条永远是真客人的
+		at -= 1
+	for i in n:
+		h.reviews.insert(at, [day, 1.0, 1, "fake"])
+	for i in 2:
+		_quote(h, day, SEGMENTS[r.randi() % SEGMENTS.size()], 1, ["fake"], r)
+		h.quotes[0].fake = true
+
+
+func _drop_fakes(h: Dictionary, day: int, n: int) -> void:
+	for i in range(h.reviews.size() - 1, -1, -1):
+		if n > 0 and h.reviews[i].size() > 3 and int(h.reviews[i][0]) == day:
+			h.reviews.remove_at(i)
+			n -= 1
+	if h.reviews.all(func(b): return b.size() < 4 or int(b[0]) != day):
+		h.quotes = h.quotes.filter(func(q): return not q.get("fake", false) or int(q.day) != day)
+
+
+# 持续一段时间的影响。pull 吸引力，score 每条评价几分，price 房价乘几，gripe 客人抱怨什么
+
+func _effect(h: Dictionary, x: Dictionary) -> void:
+	h.effects = h.effects.filter(func(o): return o.kind != x.kind)  # 同一种不叠加，重新算时间
+	h.effects.append(x)
+
+
+func effect_sum(h: Dictionary, key: String) -> float:
+	var t := 0.0
+	for x in h.effects:
+		if int(x.until) >= int(s.day):
+			t += float(x.get(key, 0.0))
+	return t
+
+
+## 那天定好的房价，算上跟着降价这类临时折扣
+func set_price(h: Dictionary, day: int) -> float:
+	var p: float = h.policy.weekend if is_weekend(day) else h.policy.weekday
+	for x in h.effects:
+		if int(x.until) >= day:
+			p *= float(x.get("price", 1.0))
+	return p
+
+
+# 整批订走的房：剧组、旅行团、走不了的客人、可疑的预订
+
+## 那天整批订走几间。held 是留出来的房，剩下的才卖给散客；商务客和家庭客各来几间，money 是一共付多少
+func held_on(h: Dictionary, day: int, left: int) -> Dictionary:
+	var out := {"held": 0, "business": {"rooms": 0, "money": 0.0}, "family": {"rooms": 0, "money": 0.0}}
+	for b in h.blocks:
+		if day < int(b.from) or day > int(b.until):
+			continue
+		var take := mini(int(b.rooms), left - int(out.held))
+		var come := mini(int(b.come), take) if int(b.rooms) > 0 else int(b.come)
+		var seg: Dictionary = out["business" if b.kind == "film" else "family"]
+		out.held += take
+		seg.rooms += come
+		seg.money += come * float(b.price)
+	return out
+
+
+## 从 day 起，最早哪天开始有连续 nights 晚没被整批订走
+func _free_from(h: Dictionary, day: int, nights: int) -> int:
+	while h.blocks.any(func(b): return int(b.from) < day + nights and int(b.until) >= day):
+		day += 1
+	return day
+
+
+func _when(day: int, today: int) -> String:
+	var wait := day - today
+	return "明天开始" if wait <= 1 else "%d 天后（%s）开始" % [wait, WEEKDAY[day % 7]]
+
+
+## 现在有哪些事在影响这家店：[名字, 还剩多久, 是不是好事]
+func happening(h: Dictionary) -> Array:
+	var out: Array = []
+	var today := int(s.day)
+	var o := rival()
+	if not o.is_empty() and int(o.war) >= today:
+		out.append(["%s打价格战" % o.name, "还剩 %d 天" % (int(o.war) - today + 1), false])
+	for x in h.effects:
+		if int(x.until) >= today:
+			out.append([x.name, "还剩 %d 天" % (int(x.until) - today + 1), x.kind == "gift"])
+	for b in h.blocks:
+		if int(b.until) >= today - 1:
+			var n := int(b.rooms) if int(b.rooms) > 0 else int(b.come)
+			out.append(["%s，%d 间" % [b.name, mini(n, sellable(h))] if b.kind != "hoax" or int(b.rooms) > 0 else b.name, "正在进行" if int(b.from) < today else _when(int(b.from), today - 1), b.kind != "hoax"])
+	return out
 
 
 # ---------- 破产公司的资产 ----------
@@ -3639,7 +4040,7 @@ func _sold(a: Dictionary, part: float) -> void:
 # ---------- 房东 ----------
 
 func _landlord_day(h: Dictionary, day: int) -> void:
-	if h.managed or h.owned:
+	if h.owned:
 		return
 	if int(h.leave) >= 0:
 		if day >= int(h.leave):
@@ -3813,7 +4214,7 @@ func arbitration_chance(h := player(), seen := false) -> float:
 
 ## 主动决定这一期是否拖欠。每次只管一期，下个发薪日恢复正常；发薪前可以撤销。
 func set_wage_delay(on: bool, h := player()) -> bool:
-	if h.managed or (on and float(h.wages_due) <= 0.0):
+	if on and float(h.wages_due) <= 0.0:
 		return false
 	h.withhold_pay = on
 	return true
@@ -3989,7 +4390,7 @@ func _mood_day(h: Dictionary, day: int) -> void:
 
 func _mood_event(h: Dictionary, e: Dictionary) -> void:
 	if not h.mgr.is_empty():
-		_apply_choice(h, e, 0 if int(wallet(h).cash) > 15000 else 1)
+		_apply_choice(h, e, int(e.get("auto", 0)) if int(wallet(h).cash) > 15000 else default_choice(e))
 		s.news.append("%s%s，%s已经处理。" % [_tag(h), e.title, h.mgr.name])
 		return
 	e.hotel = int(h.id)
@@ -4019,11 +4420,17 @@ func _answer_mood(h: Dictionary, e: Dictionary, choice: int) -> void:
 				_mean_mood(h)
 			return
 		s.news.append(_tag(h) + "奖金给了，人还是走了。")
-	_drop(h, e.role, int(e.get("who", -1)))
-	_add_staff(h, e.role, -1)
-	_note(_tag(h) + "%s%s辞职" % [ROLE_NAME[e.role], x.who.name if not x.is_empty() else ""])
+	_leave(h, e.role, int(e.get("who", -1)), "辞职")
+
+
+## 有人走了：辞职或者被挖走。低于最少人数要补人或停业
+func _leave(h: Dictionary, role: String, id: int, how: String) -> void:
+	var x := find_person(id)
+	_drop(h, role, id)
+	_add_staff(h, role, -1)
+	_note(_tag(h) + "%s%s%s" % [ROLE_NAME[role], x.who.name if not x.is_empty() else "", how])
 	if h.open and not has_min_staff(h):
-		_short_staffed(h, e.role)
+		_short_staffed(h, role)
 
 
 # ---------- 评星 ----------
@@ -4066,8 +4473,6 @@ func star_missing(h: Dictionary, n: int) -> String:
 
 ## 为什么现在不能申请；空字符串表示可以
 func star_blocker(h: Dictionary, n: int) -> String:
-	if h.managed:
-		return "楼是业主的，由业主决定"
 	if has_job("star", h):
 		return "正在评审"
 	if n <= int(h.star) and int(h.star_day) + STAR_VALID - int(s.day) > 90:
@@ -4182,118 +4587,11 @@ func _answer_corp(h: Dictionary, e: Dictionary, choice: int) -> void:
 	s.news.append(_tag(h) + "协议签好了，每间 ¥%d。" % price)
 
 
-# ---------- 替业主管理 ----------
-
-## 每周三可能有业主找上门。要有名气：开了半年以上，评分过得去
-func _maybe_managed(day: int) -> void:
-	if s.over != "" or day % 7 != 2 or s.history.size() < 26:
-		return
-	var r := _rng(day, 78)
-	var stars := 0.0
-	var count := 0
-	for h in mine():
-		stars += rating_gap(h) + 3.8
-		count += 1 if h.managed else 0
-	if count >= MANAGED_MAX or stars < 3.4 or r.randf() > 0.04 + 0.03 * mine().size() + maxf(0.0, stars - 4.0) * 0.2:
-		return
-	var free: Array = city_lots(s.city).filter(func(l): return lot_user(int(l.id)).is_empty() and not l.get("bare", false))
-	if free.is_empty():
-		return
-	var lot: Dictionary = free[r.randi() % free.size()]
-	var base := snappedf(r.randf_range(0.03, 0.05), 0.005)
-	var bonus := snappedf(r.randf_range(0.08, 0.15), 0.01)
-	_push_event({
-		"kind": "manage", "day": day, "t": 15.0 / 24.0, "lot": int(lot.id), "base": base, "bonus": bonus, "who": OWNERS[r.randi() % OWNERS.size()],
-		"title": "有业主想请你管酒店", 
-		"text": "%s，%d 间房。钱都由业主出，店长也由他付工资。你拿收入的 %.1f%%，加经营利润的 %d%%，签一年。" % [lot.area, lot.rooms, base * 100.0, int(round(bonus * 100.0))],
-		"options": ["接下来", "要求收入再多拿 1%（可能谈崩）", "不接"],
-	})
-
-
-func _answer_managed(e: Dictionary, choice: int) -> void:
-	if choice == 2:
-		return
-	var base := float(e.base)
-	if choice == 1:
-		if _rng(int(e.day), 79).randf() > 0.5:
-			s.news.append("业主觉得太贵，找别人了。")
-			return
-		base += 0.01
-	if not lot_user(int(e.lot)).is_empty():
-		s.news.append("那栋楼已经有人用了。")
-		return
-	var lot: Dictionary = LOTS[e.lot]
-	var h := _make_hotel(lot, "%s（代管）" % lot.area, true)
-	h.managed = true
-	h.cash = 100000 + 3000 * int(lot.rooms)
-	h.neg_days = 0
-	h.deal = {"base": base, "bonus": float(e.bonus), "until": int(s.day) + LEASE_DAYS, "who": e.who, "booked": 0.0}
-	h.mgr = candidates()[0]
-	h.kiosk = true  # 业主已经装好了
-	h.policy.desk = need_staff("desk", h)
-	h.policy.cleaners = min_cleaners(h) + int(int(h.rooms) / 16)
-	h.tech = need_staff("tech", h)
-	_sync_team(h)
-	h.open = true
-	_register(h)
-	_note("开始替%s管理%s的酒店" % [e.who, lot.area])
-	s.news.append("%s的店交给你管了，在“公司”里可以看。" % lot.area)
-
-
-## 代管的店：每 30 天付一次管理费；业主没钱、一直亏、或者到期时，合同会结束
-func _managed_day(h: Dictionary, day: int) -> void:
-	if not h.managed:
-		return
-	if (day - int(h.opened) + 1) % 30 == 0:
-		var pay := minf(float(h.fee_due), maxf(0.0, float(h.cash)))
-		h.cash = int(round(float(h.cash) - pay))
-		_flow(h, 10.2, -pay, "付管理费")
-		_co_flow(10.2, pay, "%s管理费" % LOTS[h.lot].area)
-		h.fee_due = float(h.fee_due) - pay
-		h.deal.booked = float(h.deal.booked) - pay
-	h.neg_days = int(h.neg_days) + 1 if int(h.cash) < 0 else 0
-	var n: int = h.hist.size()
-	var op := 0.0
-	for i in mini(13, n):
-		op += float(h.hist[-1 - i].op)
-	if int(h.neg_days) >= 3 or (day % 91 == 90 and n >= 26 and op < 0.0):
-		_end_managed(h, "业主亏了钱，收回了%s的店。" % LOTS[h.lot].area, -8.0)
-	elif day >= int(h.deal.until):
-		if op > 0.0 and rating_gap(h) >= -0.3:
-			h.deal.until = day + LEASE_DAYS
-			s.news.append("%s的业主很满意，又续了一年。" % LOTS[h.lot].area)
-			s.credit = minf(100.0, float(s.credit) + 3.0)
-		else:
-			_end_managed(h, "%s的代管合同到期，业主没有续。" % LOTS[h.lot].area, 0.0)
-
-
-## 主动不管了
-func quit_managed(h := player()) -> bool:
-	if not h.managed or mine().size() < 2:
-		return false
-	_end_managed(h, "你结束了%s的代管。" % LOTS[h.lot].area, -3.0)
-	return true
-
-
-func _end_managed(h: Dictionary, why: String, credit: float) -> void:
-	var pay := minf(float(h.fee_due), maxf(0.0, float(h.cash)))
-	s.co.cash = int(round(float(s.co.cash) + pay))
-	s.credit = clampf(float(s.credit) + credit, 0.0, 100.0)
-	_note(why)
-	s.news.append(why)
-	if mine().size() > 1:
-		_remove_hotel(h)
-		return
-	s.over = "closed"
-	s.over_text = "手上没有店了，你带着 ¥%s 离开。" % money(net_worth())
-	s.final_worth = int(round(net_worth()))
-
-
 # ---------- 每周结算 ----------
 
 ## 经营利润：不算利息和一次性支出，银行看的是这个
 func week_operating(w: Dictionary) -> float:
-	return float(w.revenue) - w.commission - w.wages - w.rent - w.supplies - w.utilities - w.maint - w.fixed - w.promo + w.fees
+	return float(w.revenue) - w.commission - w.wages - w.rent - w.supplies - w.utilities - w.maint - w.fixed - w.promo
 
 
 func week_profit(w: Dictionary) -> float:
@@ -4326,8 +4624,7 @@ func _close_week() -> void:
 			h.hist.pop_front()
 		if lead.is_empty():
 			lead = rec
-		if not h.managed:
-			_add_week(all, w)
+		_add_week(all, w)
 	_add_week(all, s.co.wk)
 	var total := _week_record(all, rating(player()))
 	total.merge({"cash": int(s.co.cash), "worth": net_worth(), "hotels": mine().size()})
@@ -4363,7 +4660,7 @@ func month_now(x: Dictionary) -> Dictionary:
 ## 自己所有的店加上公司，这个月到现在的利润
 func company_month() -> float:
 	var t := week_profit(month_now(s.co))
-	for h in own():
+	for h in mine():
 		t += week_profit(month_now(h))
 	return t
 
@@ -4389,9 +4686,8 @@ func _close_month() -> void:
 		var rec := _week_record(m, rating(h))
 		rec.merge({"demand": demand / days, "rival_price": float(theirs.revenue) / maxf(1.0, theirs.nights), "rival_rating": rating(o) if not o.is_empty() else 0.0})
 		h.books.append(when.merged({"rec": rec, "sum": m, "reasons": _explain(rec, h.books[-1].rec if not h.books.is_empty() else {}, m)}))
-		if not h.managed:
-			_add_week(all, m)
-			by.append({"name": place(h), "profit": rec.profit})
+		_add_week(all, m)
+		by.append({"name": place(h), "profit": rec.profit})
 	_add_week(all, month_now(s.co))
 	s.co.books.append(when.merged({"rec": _week_record(all, rating(player())), "sum": all, "by": by}))
 	s.co.gone = []
@@ -4447,7 +4743,7 @@ func _explain(rec: Dictionary, prev: Dictionary, w: Dictionary) -> Array:
 			if why.is_empty():
 				why.append("主要是正常波动")
 			out.append("入住率%s %d 个百分点：%s" % ["上升" if up else "下降", int(round(absf(d_occ) * 100)), "，".join(why)])
-	var names := {"late": "房间没按时打扫好", "water": "没有热水", "warm": "热水忽冷忽热", "price": "觉得价格偏贵", "old": "装修旧", "dirty": "打扫马虎", "rude": "服务态度差", "stairs": "没电梯", "hype": "和网上的照片差太多", "lure": "觉得被网上的照片骗了", "noise": "装修噪音", "queue": "前台排长队", "walk": "到店没房"}
+	var names := {"late": "房间没按时打扫好", "water": "没有热水", "warm": "热水忽冷忽热", "price": "觉得价格偏贵", "old": "装修旧", "dirty": "打扫马虎", "rude": "服务态度差", "stairs": "没电梯", "hype": "和网上的照片差太多", "lure": "觉得被网上的照片骗了", "noise": "装修噪音", "road": "门口修路", "fake": "假差评", "queue": "前台排长队", "walk": "到店没房"}
 	var best := ""
 	for k in w.complaints:
 		if best == "" or int(w.complaints[k]) > int(w.complaints[best]):
@@ -4492,8 +4788,6 @@ func warnings() -> Array:
 			out.append(_tag(h) + ("还没开业，免租期还剩 %d 天。" % free if free > 0 else "酒店没有营业，租金照付。") + ("" if int(h.id) == int(s.sel) else "还差：" + open_blocker(h)))  # 正在看的店，界面上有完整的开业要求
 		if int(h.leave) >= 0:
 			out.append(_tag(h) + "还有 %d 天要交楼" % (int(h.leave) - int(s.day) + 1) + ("，快去“公司”里再租一家" if mine().size() == 1 else ""))
-		if h.managed and int(h.cash) < 20000:
-			out.append(_tag(h) + "业主的钱快用完了，亏光了合同就没了")
 		if float(h.fatigue) > 65.0:
 			out.append(_tag(h) + "客房员工很疲劳（%d），再累下去会有人辞职" % int(h.fatigue))
 		if float(h.mood) < MOOD_BAD:
@@ -4533,8 +4827,6 @@ func dangers() -> Array:
 			out.append("%s店没在营业" % place(h))
 		if int(h.leave) >= 0:
 			out.append("%s店要搬走" % place(h))
-		if h.managed and int(h.cash) < 20000:
-			out.append("%s店业主的钱快用完了" % place(h))
 	return out
 
 
@@ -4543,7 +4835,7 @@ func cash_low_point() -> Dictionary:
 	var cash := float(s.co.cash)
 	var low := {"cash": cash, "days": 0}
 	var books: Array = []
-	for h in own():
+	for h in mine():
 		var inflow := 0.5 * int(h.rooms) * int(h.policy.weekday) * 0.67
 		if not h.hist.is_empty():
 			var rec: Dictionary = h.hist[-1]
@@ -4617,12 +4909,18 @@ func _rival_turn(rec: Dictionary) -> void:
 			if s.rival_lag.size() >= 5 and float(seen.rating) < float(s.rival_lag[-5].rating) - 0.12:
 				target_wd = fair * 0.84
 				target_we = fair * 0.88
-	if rec.rival_occ < 0.5:
+	var floor_price := fair * 0.68
+	if int(o.war) >= int(s.day):  # 价格战：亏本卖，撑不住就提前收手
+		floor_price = fair * WAR_PRICE
+		target_wd = floor_price
+		target_we = floor_price
+		if int(o.cash) < 20000:
+			o.war = -1
+	elif rec.rival_occ < 0.5:
 		target_wd *= 0.94
 	elif rec.rival_occ > 0.88:
 		target_wd *= 1.06
 		target_we *= 1.06
-	var floor_price := fair * 0.68
 	p.weekday = int(round(lerpf(p.weekday, clampf(target_wd, floor_price, fair * 1.4), 0.5)))
 	p.weekend = int(round(lerpf(p.weekend, clampf(target_we, floor_price, fair * 1.5), 0.5)))
 	if s.rival_lag.size() > 8:
